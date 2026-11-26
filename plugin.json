@@ -1,0 +1,286 @@
+{
+  "schemaVersion": 1,
+  "id": "com.desktopcompanion.todo",
+  "name": "待办",
+  "version": "0.9.58",
+  "engines": {
+    "pet": ">=0.1.0, <0.2.0",
+    "api": 1
+  },
+  "entry": {
+    "ui": "ui/index.html"
+  },
+  "contributes": {
+    "menu": {
+      "label": "待办",
+      "icon": "ui/icon.svg",
+      "order": 10
+    },
+    "settings": [
+      {
+        "label": "待办管理",
+        "icon": "ui/icon-management.svg",
+        "window": "management",
+        "order": 10
+      }
+    ],
+    "windows": [
+      {
+        "id": "popup",
+        "title": "待办",
+        "role": "popup",
+        "width": 268,
+        "height": 462,
+        "minWidth": 250,
+        "minHeight": 300
+      },
+      {
+        "id": "management",
+        "title": "待办 · 管理",
+        "ui": "ui/management/index.html",
+        "width": 1000,
+        "height": 700,
+        "minWidth": 560,
+        "minHeight": 400
+      }
+    ]
+  },
+  "permissions": {
+    "sidecar": true,
+    "notifications": true
+  },
+  "sidecar": {
+    "command": "bin/noticehub_sidecar.py",
+    "args": [
+      "--port",
+      "${port}",
+      "--log-file",
+      "${logFile}",
+      "--data-dir",
+      "${dataDir}",
+      "--plugin-id",
+      "${pluginId}"
+    ],
+    "health": {
+      "path": "/health"
+    },
+    "restart": {
+      "maxAttempts": 3,
+      "backoffMs": 1000
+    },
+    "singleton": true,
+    "endpoints": [
+      {
+        "id": "tasks.action",
+        "method": "POST",
+        "path": "/api/tasks/{id}",
+        "timeoutMs": 15000,
+        "maxBytes": 2097152
+      },
+      {
+        "id": "tasks.list",
+        "method": "GET",
+        "path": "/api/board",
+        "timeoutMs": 15000,
+        "maxBytes": 2097152
+      },
+      {
+        "id": "tasks.origin",
+        "method": "POST",
+        "path": "/api/tasks/origin",
+        "timeoutMs": 15000,
+        "maxBytes": 2097152
+      },
+      {
+        "id": "tasks.media",
+        "method": "POST",
+        "path": "/api/tasks/media",
+        "timeoutMs": 30000,
+        "maxBytes": 16777216
+      },
+      {
+        "id": "tasks.reorder",
+        "method": "POST",
+        "path": "/api/tasks/reorder",
+        "timeoutMs": 15000,
+        "maxBytes": 2097152
+      },
+      {
+        "id": "tasks.create",
+        "method": "POST",
+        "path": "/api/tasks/create",
+        "timeoutMs": 15000,
+        "maxBytes": 2097152
+      },
+      {
+        "id": "tasks.update",
+        "method": "POST",
+        "path": "/api/tasks/update",
+        "timeoutMs": 15000,
+        "maxBytes": 2097152
+      },
+      {
+        "id": "tasks.pin",
+        "method": "POST",
+        "path": "/api/tasks/pin",
+        "timeoutMs": 15000,
+        "maxBytes": 2097152
+      },
+      {
+        "id": "groups.detect",
+        "method": "GET",
+        "path": "/api/groups/detect",
+        "timeoutMs": 10000,
+        "maxBytes": 2097152
+      },
+      {
+        "id": "login.qq.status",
+        "method": "GET",
+        "path": "/api/login/qq/status",
+        "timeoutMs": 10000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "login.qq.setup",
+        "method": "POST",
+        "path": "/api/login/qq/setup",
+        "timeoutMs": 10000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "login.qq.setup.status",
+        "method": "GET",
+        "path": "/api/login/qq/setup/status",
+        "timeoutMs": 10000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "login.qq.download",
+        "method": "POST",
+        "path": "/api/login/qq/download",
+        "timeoutMs": 10000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "login.chaoxing.auto",
+        "method": "POST",
+        "path": "/api/login/chaoxing/auto",
+        "timeoutMs": 30000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "login.qq.qr",
+        "method": "GET",
+        "path": "/api/login/qq/qr",
+        "timeoutMs": 10000,
+        "maxBytes": 2097152
+      },
+      {
+        "id": "login.chaoxing",
+        "method": "POST",
+        "path": "/api/login/chaoxing",
+        "timeoutMs": 20000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "login.wechat",
+        "method": "POST",
+        "path": "/api/login/wechat",
+        "timeoutMs": 10000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "collector.start",
+        "method": "POST",
+        "path": "/api/collector/start",
+        "timeoutMs": 30000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "collector.stop",
+        "method": "POST",
+        "path": "/api/collector/stop",
+        "timeoutMs": 30000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "collector.restart",
+        "method": "POST",
+        "path": "/api/collector/restart",
+        "timeoutMs": 45000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "settings.get",
+        "method": "GET",
+        "path": "/api/settings",
+        "timeoutMs": 10000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "settings.save",
+        "method": "POST",
+        "path": "/api/settings",
+        "timeoutMs": 10000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "health",
+        "method": "GET",
+        "path": "/health",
+        "timeoutMs": 5000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "snapshot.refresh",
+        "method": "POST",
+        "path": "/api/snapshot/refresh",
+        "timeoutMs": 15000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "snapshot.info",
+        "method": "GET",
+        "path": "/api/snapshot",
+        "timeoutMs": 5000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "migration.preflight",
+        "method": "GET",
+        "path": "/api/migration/preflight",
+        "timeoutMs": 15000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "migration.run",
+        "method": "POST",
+        "path": "/api/migration/run",
+        "timeoutMs": 60000,
+        "maxBytes": 2097152
+      },
+      {
+        "id": "migration.apply",
+        "method": "POST",
+        "path": "/api/migration/apply",
+        "timeoutMs": 120000,
+        "maxBytes": 2097152
+      },
+      {
+        "id": "migration.rollback",
+        "method": "POST",
+        "path": "/api/migration/rollback",
+        "timeoutMs": 30000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "migration.status",
+        "method": "GET",
+        "path": "/api/migration/status",
+        "timeoutMs": 10000,
+        "maxBytes": 1048576
+      }
+    ],
+    "lifecycle": "pet"
+  }
+}

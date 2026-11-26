@@ -1,0 +1,21 @@
+# 所有文件按字节原样存取，Git 不做换行转换。
+# 原因：NOTICE.md 记录了哪些文件与上游逐字节一致；autocrlf 会让不同机器的
+# 检出结果不一致，也会让 Python/JS 源码的哈希随平台变化。
+* -text
+
+# 仅影响 diff / merge 如何识别内容，不做任何转换
+*.py    diff
+*.js    diff
+*.css   diff
+*.html  diff
+*.json  diff
+*.md    diff
+*.txt   diff
+
+# 二进制：不显示 diff
+*.png  -diff
+*.zip  -diff
+*.ico  -diff
+
+# 依赖目录里 wheel 自带的文本文件同样原样
+runtime/_vendor/** -text

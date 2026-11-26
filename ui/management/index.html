@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>待办管理 · 桌面伙伴</title>
+<link rel="stylesheet" href="./management.css">
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-overview" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></symbol>
+  <symbol id="i-tasks" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 5.5 1.3 1.4 2.4-2.6M3.5 11.6l1.3 1.4 2.4-2.6M3.5 17.7l1.3 1.4 2.4-2.6"/></symbol>
+  <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/><path d="M4.5 11.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/></symbol>
+  <symbol id="i-migration" viewBox="0 0 24 24"><path d="M4 8h13"/><path d="m14 5 3 3-3 3"/><path d="M20 16H7"/><path d="m10 13-3 3 3 3"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h9M17 17h3"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.2 4.2L19 6.8"/></symbol>
+  <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.3 2.6 2.6 5.2-5.4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 1.8"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14" rx="2.2"/><path d="M8 3.5v4M16 3.5v4M4 10h16"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6"/></symbol>
+  <symbol id="i-waves" viewBox="0 0 24 24"><path d="M3 8.5c2 0 2 1.6 4 1.6s2-1.6 4-1.6 2 1.6 4 1.6 2-1.6 4-1.6"/><path d="M3 13.5c2 0 2 1.6 4 1.6s2-1.6 4-1.6 2 1.6 4 1.6 2-1.6 4-1.6"/><path d="M3 18.5c2 0 2 1.6 4 1.6s2-1.6 4-1.6 2 1.6 4 1.6 2-1.6 4-1.6"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-.7 5.2 3.2 2.6-.9 3.2H7.4l-.9-3.2 3.2-2.6z"/><path d="M12 15v5.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.8 21 20H3z"/><path d="M12 9v5M12 17h.01"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m5.5 17 4.6-4.3 3.1 2.9 2.4-2.2 2.9 3.6"/></symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.2c0 4.4-2.8 8.1-7 9.3-4.2-1.2-7-4.9-7-9.3V6z"/><path d="m8.6 12.2 2.3 2.3 4.5-4.6"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.2l1.55 5.25L18.8 10l-5.25 1.55L12 16.8l-1.55-5.25L5.2 10l5.25-1.55z"/><path d="M18.4 15.6l.55 1.85 1.85.55-1.85.55-.55 1.85-.55-1.85-1.85-.55 1.85-.55z"/></symbol>
+  <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m15.2 8.8-2 4.4-4.4 2 2-4.4z"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4.5 9.5h9a4.5 4.5 0 0 1 0 9H8"/><path d="m8 5.5-3.5 4 3.5 4"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 5.5h16v13H4z"/><path d="M4 13h4l1.5 2h5L16 13h4"/></symbol>
+  <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M4 12h15"/><path d="m14 6 6 6-6 6"/></symbol>
+  <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/></symbol>
+</svg>
+
+<div class="sea-ambient" aria-hidden="true">
+  <span class="sea-ambient__ghost sea-ambient__ghost--a"></span>
+  <span class="sea-ambient__ghost sea-ambient__ghost--b"></span>
+  <span class="sea-ambient__bubble sea-ambient__bubble--1"></span>
+  <span class="sea-ambient__bubble sea-ambient__bubble--2"></span>
+  <span class="sea-ambient__bubble sea-ambient__bubble--3"></span>
+  <span class="sea-ambient__bubble sea-ambient__bubble--4"></span>
+  <span class="sea-ambient__bubble sea-ambient__bubble--5"></span>
+  <span class="sea-ambient__bubble sea-ambient__bubble--6"></span>
+</div>
+
+<div class="console">
+  <aside class="rail">
+    <div class="rail__brand">
+      <span class="rail__avatar"><img src="../assets/whale.png" alt=""></span>
+      <div class="rail__brand-text"><b>小鲸鱼</b><span>待办管理台</span></div>
+    </div>
+
+    <nav class="rail__nav" aria-label="管理导航">
+      <button type="button" class="rail__item is-active" data-view="overview">
+        <svg class="icon" aria-hidden="true"><use href="#i-overview"></use></svg><span>概览</span>
+      </button>
+      <button type="button" class="rail__item" data-view="onboarding">
+        <svg class="icon" aria-hidden="true"><use href="#i-sparkle"></use></svg><span>接入</span>
+      </button>
+      <button type="button" class="rail__item" data-view="tasks">
+        <svg class="icon" aria-hidden="true"><use href="#i-tasks"></use></svg><span>待办</span><b class="rail__badge" id="nav-task-count">—</b>
+      </button>
+      <button type="button" class="rail__item" data-view="sources">
+        <svg class="icon" aria-hidden="true"><use href="#i-database"></use></svg><span>数据源</span>
+      </button>
+      <button type="button" class="rail__item" data-view="prefs">
+        <svg class="icon" aria-hidden="true"><use href="#i-sliders"></use></svg><span>偏好</span>
+      </button>
+    </nav>
+
+    <div class="rail__foot">
+      <div class="rail__source">
+        <span class="rail__dot" id="rail-dot"></span>
+        <div class="rail__source-text"><b id="rail-source-label">本机数据</b><span id="rail-snapshot">读取中…</span></div>
+      </div>
+      <p class="rail__note"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>数据留在本机</p>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="main__head">
+      <div class="main__title">
+        <p class="eyebrow" id="view-eyebrow">OVERVIEW</p>
+        <h1 id="view-title">概览</h1>
+      </div>
+      <div class="main__actions">
+        <span class="status-pill" id="status-pill"><i></i><span id="status-text">连接中…</span></span>
+        <button type="button" class="icon-btn" id="refresh" title="刷新管理数据" aria-label="刷新管理数据">
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="view-scroll" id="view-scroll">
+      <p class="error" id="error" role="alert" hidden></p>
+
+      <section class="view" id="view-overview" aria-labelledby="view-title">
+        <article class="hero-card">
+          <div class="hero-card__copy">
+            <span class="badge" id="hero-badge">本机 · 已连接</span>
+            <h2 id="hero-title">正在读取待办…</h2>
+            <p id="hero-sub">数据只在本机整理，不会上传。</p>
+            <div class="hero-card__stats">
+              <div class="stat"><b id="stat-today">—</b><span>今天</span></div>
+              <div class="stat"><b id="stat-week">—</b><span>本周</span></div>
+              <div class="stat"><b id="stat-overdue">—</b><span>逾期</span></div>
+            </div>
+          </div>
+          <div class="hero-card__ring" role="img" aria-label="完成进度">
+            <svg viewBox="0 0 86 86" aria-hidden="true">
+              <circle class="ring__track" cx="43" cy="43" r="35"></circle>
+              <circle class="ring__value" id="progress-ring" cx="43" cy="43" r="35"></circle>
+            </svg>
+            <span class="ring__text"><b id="progress-text">—</b><small>完成</small></span>
+          </div>
+          <div class="hero-card__art" aria-hidden="true"><img src="../assets/whale-calm.png" alt=""></div>
+        </article>
+
+        <section class="panel health-panel">
+          <header class="panel__head">
+            <div><h3>运行状态</h3><p>NapCat、采集器和四个信息源的实时检查</p></div>
+            <button type="button" class="button button--ghost" id="health-check">检查状态</button>
+          </header>
+          <div class="health-grid" id="health-grid"></div>
+        </section>
+
+        <div class="metric-row">
+          <article class="metric">
+            <span class="metric__icon metric__icon--amber"><svg class="icon" aria-hidden="true"><use href="#i-compass"></use></svg></span>
+            <div><b id="stat-candidate">—</b><span>待确认</span></div>
+          </article>
+          <article class="metric">
+            <span class="metric__icon metric__icon--blue"><svg class="icon" aria-hidden="true"><use href="#i-waves"></use></svg></span>
+            <div><b id="stat-open">—</b><span>进行中</span></div>
+          </article>
+          <article class="metric">
+            <span class="metric__icon metric__icon--green"><svg class="icon" aria-hidden="true"><use href="#i-check-circle"></use></svg></span>
+            <div><b id="stat-done">—</b><span>已完成</span></div>
+          </article>
+          <article class="metric">
+            <span class="metric__icon metric__icon--indigo"><svg class="icon" aria-hidden="true"><use href="#i-database"></use></svg></span>
+            <div><b id="stat-total">—</b><span>总任务</span></div>
+          </article>
+        </div>
+
+        <div class="grid-2">
+          <section class="panel">
+            <header class="panel__head">
+              <div><h3>来源分布</h3><p>最近一次快照中的待办来自哪里</p></div>
+            </header>
+            <div class="source-bar" id="source-bar"></div>
+            <ul class="legend" id="source-legend"></ul>
+          </section>
+          <section class="panel">
+            <header class="panel__head">
+              <div><h3>需要留意</h3><p>逾期、紧急和待确认的事</p></div>
+              <button type="button" class="link" id="attention-all">全部待办<svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>
+            </header>
+            <ul class="mini-list" id="attention-list"></ul>
+          </section>
+        </div>
+      </section>
+
+      <section class="view" id="view-tasks" aria-labelledby="view-title" hidden>
+        <div class="toolbar">
+          <label class="search">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+            <input type="search" id="task-search" placeholder="搜索标题、来源或要做的事" autocomplete="off">
+          </label>
+          <div class="filter-row" id="task-filters" role="group" aria-label="筛选待办">
+            <button type="button" class="filter is-active" data-filter="all">全部<b id="count-all">0</b></button>
+            <button type="button" class="filter" data-filter="pending">待确认<b id="count-pending">0</b></button>
+            <button type="button" class="filter" data-filter="open">进行中<b id="count-open">0</b></button>
+            <button type="button" class="filter" data-filter="overdue">逾期<b id="count-overdue">0</b></button>
+            <button type="button" class="filter" data-filter="done">已完成<b id="count-done">0</b></button>
+          </div>
+        </div>
+        <div class="task-table" id="task-table"></div>
+        <div class="empty-inline" id="task-empty" hidden>
+          <span class="empty-inline__mark"><svg class="icon" aria-hidden="true"><use href="#i-waves"></use></svg></span>
+          <p>没有符合条件的待办。</p>
+        </div>
+      </section>
+
+      <section class="view" id="view-sources" aria-labelledby="view-title" hidden>
+        <article class="source-summary">
+          <div class="source-summary__main">
+            <span class="badge" id="source-badge">本机数据</span>
+            <h2 id="source-name">正在读取数据源…</h2>
+            <p id="source-meta">快照 —</p>
+          </div>
+          <button type="button" class="button button--ghost" id="refresh-snapshot">
+            <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>刷新快照
+          </button>
+        </article>
+        <div class="channel-grid" id="channel-grid"></div>
+        <section class="panel">
+          <header class="panel__head">
+            <div><h3>采集器</h3><p>随桌宠 sidecar 运行的只读采集</p></div>
+            <span class="state-pill" id="collector-state">读取中</span>
+          </header>
+          <div class="collector-controls">
+            <button type="button" class="button button--ghost" id="collector-start">启动采集</button>
+            <button type="button" class="button button--ghost" id="collector-stop">停止采集</button>
+            <button type="button" class="button button--ghost" id="collector-restart">重启采集</button>
+            <button type="button" class="button button--ghost" id="collector-check">检查状态</button>
+          </div>
+          <ul class="status-list" id="collector-list"></ul>
+        </section>
+      </section>
+
+      <section class="view" id="view-onboarding" aria-labelledby="view-title" hidden>
+        <section class="panel">
+          <header class="panel__head">
+            <div><h3>第一次使用</h3><p>先登录平台，再启用采集，最后选群</p></div>
+            <button type="button" class="button button--ghost" id="onboarding-refresh">刷新状态</button>
+          </header>
+          <ol class="onboarding-steps">
+            <li><b>登录平台</b><span>QQ 用 NapCat 扫码登录；微信、钉钉保持桌面端登录；学习通在浏览器登录。</span></li>
+            <li><b>启用采集</b><span>去数据源确认采集器运行；每个来源可以单独启动/停止/重启。</span></li>
+            <li><b>选择群</b><span>偏好 → 群管理 → 检测已有群，勾选群后保存并应用。</span></li>
+            <li><b>补历史消息</b><span>偏好 → 历史回填，设置往回加载 1–30 天。</span></li>
+          </ol>
+        </section>
+        <div class="onboarding-grid" id="onboarding-grid"></div>
+        <div class="pref-save-row">
+          <button type="button" class="button button--ghost" id="onboarding-sources">去数据源</button>
+          <button type="button" class="button button--primary" id="onboarding-groups">去群管理</button>
+        </div>
+      </section>
+
+      <section class="view" id="view-prefs" aria-labelledby="view-title" hidden>
+        <section class="panel">
+          <header class="panel__head">
+            <div><h3>采集来源</h3><p>开关和群列表保存后会重启插件采集；不会启动或停止旧群务台</p></div>
+          </header>
+          <div class="pref-list" id="pref-sources"></div>
+        </section>
+        <section class="panel">
+          <header class="panel__head">
+            <div><h3>历史回填</h3><p>首次接入或停用后，重新扫描最近几天的消息</p></div>
+          </header>
+          <div class="pref-list" id="pref-catchup"></div>
+          <div class="pref-fields">
+            <label class="field"><span>往回加载天数</span><input type="number" id="pref-catchup-days" min="1" max="30" step="1" inputmode="numeric"></label>
+          </div>
+          <p class="field-hint">保存并应用后会重启采集；天数越多，首次扫描越慢。</p>
+        </section>
+        <section class="panel">
+          <header class="panel__head">
+            <div><h3>提醒与安静时段</h3><p>截止提醒和免打扰时间</p></div>
+          </header>
+          <div class="pref-list" id="pref-reminders"></div>
+          <div class="pref-fields">
+            <label class="field"><span>提醒时间</span><input type="time" id="pref-morning" value="07:30"></label>
+            <label class="field"><span>免打扰</span><input type="text" id="pref-quiet" placeholder="例如 12:00-13:30" inputmode="numeric"></label>
+          </div>
+          <p class="field-hint" id="pref-hint">免打扰留空表示不启用；格式为 HH:MM-HH:MM。</p>
+        </section>
+        <section class="panel">
+          <header class="panel__head">
+            <div><h3>群管理</h3><p>可检测已有群，也可手动填写；保存并应用后重启插件采集</p></div>
+            <button type="button" class="button button--ghost" id="group-detect">检测已有群</button>
+          </header>
+          <div class="group-editor" id="pref-whitelist"></div>
+        </section>
+        <div class="pref-save-row">
+          <span class="pref-dirty" id="pref-dirty" hidden>有未保存的修改</span>
+          <button type="button" class="button button--primary" id="pref-save" disabled>保存并应用</button>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="modal-scrim" id="modal-scrim"></div>
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-hidden="true">
+  <header class="modal__head">
+    <span class="badge" id="modal-badge">待办</span>
+    <button type="button" class="icon-btn icon-btn--ghost" id="modal-close" aria-label="关闭弹窗">
+      <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+    </button>
+  </header>
+  <div class="modal__body" id="modal-body"></div>
+</div>
+<script src="./management.js"></script>
+</body>
+</html>

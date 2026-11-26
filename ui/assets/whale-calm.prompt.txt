@@ -1,0 +1,22 @@
+Use case: illustration-empty-state
+Asset type: Empty-state / overview illustration for a to-do board (desktop pet companion UI), displayed at small-to-medium size
+
+Primary request: A single adorable, rounded little blue whale, calm and friendly, floating in soft white sea foam and bubbles.
+
+Scene/backdrop: Clean, very light blue background with no scenery, just a few soft white foam curls and tiny bubbles around the whale. Simple, uncluttered, plenty of breathing space.
+
+Subject: One chubby baby whale with a rounded egg-like body, soft light-blue back and head, creamy white belly, tiny rounded pectoral fins, small curved tail fluke, closed eyes shaped like gentle upward arcs, a small happy smile, and a tiny thin water spout rising from the top of its head. Cute, gentle, huggable proportions with a large head and small body details.
+
+Style/medium: Soft 3D clay / silicone toy render (soft-vinyl character look), smooth matte surfaces, subtle subsurface softness, high-quality stylized character illustration.
+
+Composition/framing: Square composition, whale centered slightly to the right, floating at a slight three-quarter angle, fully visible with margins on all sides so the whole body, fins, tail and water spout are inside the frame and nothing is cropped.
+
+Lighting/mood: Soft studio lighting, large diffused key light from upper left, gentle fill, very soft contact shadow, calm and cozy mood.
+
+Color palette: Light baby blue (#8FD3F0, #B8E4F7), creamy white belly (#FDFEFF), small touches of deeper blue (#3E7FB8) for the eyes' lash line and fin accents. Overall light and airy.
+
+Materials/textures: Matte clay-like skin with soft sheen, subtle rim light, translucent-looking foam and bubbles.
+
+Constraints: exactly one character only, no text, no letters, no numbers, no watermark, no logo, no signature, no other characters, no fish, no plants, no sand, no complex background, no frame, no border, subject not cropped at any edge, eyes closed with a smile, no teeth, no realistic anatomy.
+
+Avoid: photorealistic whale, scary or sad expression, dark navy background, busy underwater scene, extra props, hats, glasses, clothing, harsh shadows, heavy contrast.

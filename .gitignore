@@ -1,0 +1,30 @@
+# 第三方依赖：由 build.py 在打包时从 requirements.txt 安装，不进版本库
+runtime/_vendor/
+
+# 构建产物
+dist/
+*.zip
+
+# Python 缓存
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+
+# 用户数据与密钥：插件包里绝不放这些，仓库里也不放
+.env
+.env.*
+*.cookie
+*.db
+*.sqlite
+*.sqlite3
+data/
+logs/
+
+# 编辑器与系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
