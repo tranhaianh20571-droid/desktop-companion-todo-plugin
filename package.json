@@ -1,0 +1,9 @@
+{
+  "name": "desktop-companion-todo-plugin",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:js": "node --test \"tests/js/**/*.test.mjs\"",
+    "test:python": "python -m unittest discover -s tests -t ."
+  }
+}

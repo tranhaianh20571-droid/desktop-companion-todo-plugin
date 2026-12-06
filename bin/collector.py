@@ -20,6 +20,8 @@ from noticehub.platform.config import Settings, ensure_dirs
 from noticehub.platform.logging_setup import setup_logging
 from noticehub.receivers.chaoxing_receiver import chaoxing_status
 
+from plugin_settings import load_overrides as load_plugin_overrides
+
 LOGGER = logging.getLogger("plugin.collector")
 COLLECTOR_PORTS = (8765, 8766)
 
@@ -38,13 +40,7 @@ def _port_busy(port: int) -> bool:
 
 
 def _load_overrides(path: Path) -> dict[str, Any]:
-    try:
-        import json
-
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
+    return load_plugin_overrides(path)
 
 
 class Collector:
@@ -74,18 +70,25 @@ class Collector:
         overrides = dict(_load_overrides(self.settings_path))
         if "qq_enabled" in overrides:
             overrides["onebot_enabled"] = bool(overrides.pop("qq_enabled"))
+        if "groups" in overrides:
+            overrides["group_whitelist"] = overrides.pop("groups")
         if overrides:
             allowed = {
                 "onebot_enabled",
+                "group_whitelist",
                 "dingtalk_enabled",
                 "dingtalk_group_whitelist",
                 "wechat_enabled",
                 "wechat_group_whitelist",
                 "wechat_group_aliases",
                 "wechat_dir",
+                "wechat_scan_interval_seconds",
                 "chaoxing_enabled",
                 "chaoxing_group_whitelist",
+                "lab_rules",
                 "deadline_reminders_enabled",
+                "deadline_morning",
+                "community_telemetry",
                 "catchup_enabled",
                 "catchup_hours",
                 "candidate_push_enabled",

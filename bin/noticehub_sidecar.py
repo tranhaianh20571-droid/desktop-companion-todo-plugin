@@ -50,6 +50,7 @@ if DEV_ROOT and Path(DEV_ROOT).is_dir():
     sys.path.insert(0, DEV_ROOT)
 
 from noticehub.application.task_source_view import enrich_board, read_media as read_task_media  # noqa: E402
+from noticehub.application.task_sources import read_task_sources  # noqa: E402
 from noticehub.application.tasks import apply_task_action, list_task_board  # noqa: E402
 from noticehub.domain.time import parse_iso  # noqa: E402
 from noticehub.infrastructure.sqlite.store import Store  # noqa: E402
@@ -61,11 +62,37 @@ try:
 except Exception:  # noqa: BLE001 - 版本信息只用于展示
     APP_VERSION = ""
 
+import ai_settings  # noqa: E402
+import ai_summary  # noqa: E402
 from legacy_io import backup_database, copy_media, env_value, find_legacy, read_env_file  # noqa: E402
+from plugin_settings import load_overrides as load_plugin_overrides  # noqa: E402
+from plugin_settings import save_overrides as save_plugin_overrides  # noqa: E402
 import migration  # noqa: E402
+from secret_repository import SecretRepositoryError  # noqa: E402
+import todo_flags  # noqa: E402
 import todo_order  # noqa: E402
 
 MODE = "p4a-real-3"
+
+# 重要待办的完成/删除必须带上精确短语；服务端判定，UI 勾选不能替代。
+IMPORTANT_CONFIRMATIONS = {
+    "done": "我确认完成",
+    "delete": "我确认删除",
+}
+
+
+class ConfirmationRequired(ValueError):
+    """重要待办缺少确认短语。HTTP 层据此返回 409 与可展示的确认要求。"""
+
+    def __init__(self, expected: str, message: str) -> None:
+        super().__init__(message)
+        self.expected = expected
+        self.payload = {
+            "ok": False,
+            "confirmationRequired": True,
+            "expectedConfirmation": expected,
+            "error": message,
+        }
 
 SOURCE_LABELS = {
     "dingtalk": "钉钉",
@@ -76,9 +103,41 @@ SOURCE_LABELS = {
     "system": "系统",
 }
 
+TASK_DETAILS_MAX_LENGTH = 5000
+_DETAILS_MISSING = object()
+
 
 class SnapshotError(RuntimeError):
     pass
+
+
+def normalize_details(value: object, *, strict: bool = True) -> list[str]:
+    """把 RPC/数据库里的 Details 规范为字符串列表，不改动元素内部换行。"""
+    if value is _DETAILS_MISSING:
+        return []
+    if value is None:
+        if strict:
+            raise ValueError("details 必须是文本数组")
+        return []
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, (list, tuple)):
+        values = list(value)
+    else:
+        if strict:
+            raise ValueError("details 必须是文本数组")
+        return []
+    details: list[str] = []
+    for item in values:
+        if not isinstance(item, str):
+            if strict:
+                raise ValueError("details 必须是文本数组")
+            continue
+        if item != "":
+            details.append(item)
+    if strict and len("\n".join(details)) > TASK_DETAILS_MAX_LENGTH:
+        raise ValueError("详细信息请控制在 5000 字以内")
+    return details
 
 
 def load_board(snapshot_dir: Path, legacy: SimpleNamespace) -> dict:
@@ -110,7 +169,7 @@ def source_label(task: dict) -> str:
     return base
 
 
-def normalize_task(task: dict, group: str) -> dict:
+def normalize_task(task: dict, group: str, important: bool = False) -> dict:
     summary = " ".join(str(task.get("summary") or "").split())
     status = str(task.get("status") or "open")
     if task.get("done"):
@@ -136,12 +195,16 @@ def normalize_task(task: dict, group: str) -> dict:
         "overdue": bool(task.get("overdue")),
         "urgent": bool(task.get("effective_urgent")),
         "pinned": bool(task.get("pinned")),
+        # 重要标记是插件自有表里的派生状态；只读快照没有这张表时恒为 false。
+        "important": bool(important),
         "groups": groups[:3],
         "group": group,
         "media": len(task.get("source_media") or []),
         "origin": bool(task.get("source_blocks") or task.get("source_media")),
         "confidence": confidence,
-        "action": " ".join(str(task.get("action") or "").split())[:160],
+        "details": normalize_details(task.get("details"), strict=False),
+        # 手动 Action 可达 500 字；看板若截断，藤蔓回退编辑会把原文永久缩短。
+        "action": " ".join(str(task.get("action") or "").split()),
         "manual": str(task.get("source") or "") == "manual",
     }
 
@@ -172,18 +235,34 @@ def active_task_ids(board: dict) -> list[int]:
     return ids
 
 
+def pinned_task_ids(board: dict) -> set[int]:
+    """Ids of the pinned tasks that are still active (candidate/open)."""
+    return {
+        int(task.get("id") or 0)
+        for key in ("candidates", "today", "week", "later", "pinned")
+        for task in board.get(key) or []
+        if todo_order.is_pinned(task)
+    } - {0}
+
+
 def apply_order_to_raw(board: dict, order: dict[int, int]) -> dict:
     for key in ("candidates", "today", "week", "later", "pinned"):
         board[key] = sort_by_order(list(board.get(key) or []), order)
     return board
 
 
-def normalize_board(board: dict, meta: dict, order: dict[int, int] | None = None) -> dict:
+def normalize_board(
+    board: dict,
+    meta: dict,
+    order: dict[int, int] | None = None,
+    flags: dict[int, bool] | None = None,
+) -> dict:
     order = order or {}
+    flags = flags or {}
     keys = ("candidates", "today", "week", "later", "done", "pinned")
     groups = {
         key: [
-            normalize_task(task, key)
+            normalize_task(task, key, flags.get(int(task.get("id") or 0), False))
             for task in (board.get(key) or [])
             if int(task.get("id") or 0) > 0
         ]
@@ -201,13 +280,16 @@ def normalize_board(board: dict, meta: dict, order: dict[int, int] | None = None
             active.append(task)
     active = sort_by_order(active, order)
     done = [task for task in groups["done"] if task["id"] not in seen]
-    flattened = active + done
+    # 置顶固定在最前：置顶的在前、其余在后，两边各自保持上面算出的先后。
+    # 已完成的不算置顶（见 todo_order.is_pinned），所以仍然排在 tasks 末尾。
+    flattened = todo_order.pinned_first(active + done)
     stats = board.get("stats") or {}
     return {
         "ok": True,
         "readOnly": bool(meta.get("readOnly", True)),
         "writable": not bool(meta.get("readOnly", True)),
         "mode": MODE,
+        "capabilities": {"taskDetails": True, "taskSources": True, "aiSummary": True},
         "source": {
             "kind": str(meta.get("sourceKind") or "noticehub-snapshot"),
             "label": str(meta.get("sourceLabel") or "本机群务台 · 只读快照"),
@@ -360,6 +442,7 @@ class SnapshotStore:
         self.failed_at = 0.0
         self.log_lock = threading.Lock()
         self.log_file = ""
+        self.summary_requests = ai_summary.SummaryRequestCoordinator()
 
     def set_log(self, path: str) -> None:
         self.log_file = path
@@ -475,7 +558,7 @@ class SnapshotStore:
                     self.meta["staleReason"] = self.error
             return self.meta
 
-    def _read_board(self, force: bool = False) -> tuple[dict, dict, dict[int, int]]:
+    def _read_board(self, force: bool = False) -> tuple[dict, dict, dict[int, int], dict[int, bool]]:
         with self.lock:
             meta = self.ensure(force)
             if meta is None:
@@ -489,14 +572,15 @@ class SnapshotStore:
                     raise SnapshotError(str(error)) from error
                 board = load_board(self.snapshot_dir, self.legacy)
             order = todo_order.read_order_map(self.snapshot_dir / "digest.sqlite3")
-            return board, meta, order
+            flags = todo_flags.read_flag_map(self.snapshot_dir / "digest.sqlite3")
+            return board, meta, order, flags
 
     def board(self, force: bool = False) -> dict:
-        board, meta, order = self._read_board(force)
-        return normalize_board(board, meta, order)
+        board, meta, order, flags = self._read_board(force)
+        return normalize_board(board, meta, order, flags)
 
     def raw_board(self, force: bool = False) -> dict:
-        board, _meta, order = self._read_board(force)
+        board, _meta, order, _flags = self._read_board(force)
         return apply_order_to_raw(board, order)
 
     def read_media(self, task_id: int, media_id: str):
@@ -613,7 +697,7 @@ class SnapshotStore:
         Text/cards are already allowlisted by source_blocks; media bytes are
         fetched separately so opening a detail does not load images eagerly.
         """
-        board, _meta, _order = self._read_board(False)
+        board, _meta, _order, _flags = self._read_board(False)
         task = None
         for key in ("candidates", "today", "week", "later", "done", "pinned"):
             for item in board.get(key) or []:
@@ -660,6 +744,30 @@ class SnapshotStore:
                 }
             )
         return {"ok": True, "taskId": task_id, "blocks": blocks, "media": media}
+
+    def sources(self, task_id: int) -> dict:
+        """按需读取全部可读 Original Source；只读快照与活动库走同一装配入口。"""
+        with self.lock:
+            meta = self.ensure(False)
+            if meta is None:
+                raise SnapshotError(self.error or "快照不可用")
+            store = Store(self.snapshot_dir / "digest.sqlite3")
+            result = read_task_sources(store, task_id, self.snapshot_dir)
+            if result is None:
+                raise KeyError("task not found")
+            result["readOnly"] = bool(meta.get("readOnly", True))
+            return result
+
+    def summary(self, task_id: int, force: bool = False) -> dict:
+        """返回单条 Task 的 AI 展示总结；只写独立缓存，不修改 Task。"""
+        settings = management_settings(self.legacy, self.data_dir)
+        return ai_summary.summarize_task(
+            self,
+            int(task_id),
+            settings,
+            force=bool(force),
+            coordinator=self.summary_requests,
+        )
 
     def info(self, ensure_snapshot: bool = True) -> dict:
         with self.lock:
@@ -709,13 +817,35 @@ class SnapshotStore:
                 return task
         return None
 
-    def apply_action(self, task_id: int, action: str) -> dict:
+    def apply_action(self, task_id: int, action: str, confirm_text: object = None) -> dict:
         db = self._active_db()
+        name = str(action or "").strip().lower()
+        expected = IMPORTANT_CONFIRMATIONS.get(name)
         with self.lock:
+            if expected and todo_flags.is_important(db, int(task_id)):
+                if not isinstance(confirm_text, str) or confirm_text != expected:
+                    raise ConfirmationRequired(
+                        expected,
+                        f"这条待办已标记为重要，{name} 前请先输入「{expected}」确认",
+                    )
             store = Store(db)
             result = apply_task_action(store, int(task_id), action)
             self.ensure(force=True)
             return result
+
+    def set_important(self, task_id: int, important: bool) -> dict:
+        """标记或取消「重要」。只写插件活动库，只读快照永远返回 false。"""
+        db = self._active_db()
+        with self.lock:
+            todo_flags.set_important(db, int(task_id), bool(important))
+            self.ensure(force=True)
+            board = self.board(False)
+            return {
+                "ok": True,
+                "taskId": int(task_id),
+                "important": bool(important),
+                "board": board,
+            }
 
     def reorder(self, task_ids: list[int]) -> dict:
         db = self._active_db()
@@ -735,17 +865,33 @@ class SnapshotStore:
             merged = [task_id for task_id in requested if task_id in known]
             seen = set(merged)
             merged.extend(task_id for task_id in current if task_id not in seen)
+            # 置顶固定在最前：请求可能把非置顶排在置顶前面，保存前把置顶组整体
+            # 提前，两组内部保持请求里的先后。存下的顺序就是用户看到的顺序，
+            # 之后取消置顶时待办也留在原处。
+            pinned = pinned_task_ids(board)
+            merged = (
+                [task_id for task_id in merged if task_id in pinned]
+                + [task_id for task_id in merged if task_id not in pinned]
+            )
             todo_order.write_order(db, merged)
             self.ensure(force=True)
             return self.board(False)
 
-    def create(self, summary: str, deadline: str = "", note: str = "", request_id: str = "") -> dict:
+    def create(
+        self,
+        summary: str,
+        deadline: str = "",
+        note: str = "",
+        request_id: str = "",
+        details: object = _DETAILS_MISSING,
+    ) -> dict:
         db = self._active_db()
         text = " ".join(str(summary or "").split())
         if not text:
             raise ValueError("请填写待办内容")
         if len(text) > 200:
             raise ValueError("待办内容请控制在 200 字以内")
+        details_values = normalize_details(details)
         stamp = ""
         if deadline:
             parsed = parse_iso(str(deadline))
@@ -788,6 +934,7 @@ class SnapshotStore:
                 task_key=key,
                 summary=text,
                 action=note_text,
+                details=details_values,
                 deadline=stamp,
                 source="manual",
                 confidence=1.0,
@@ -795,9 +942,12 @@ class SnapshotStore:
             )
             if not task_id:
                 raise ValueError("待办没有写入")
-            order = todo_order.read_order_map(db)
-            rank = min(order.values(), default=0) - 1
-            todo_order.put_task_rank(db, int(task_id), rank)
+            # 新待办落在非置顶组的最前，而不是全局最前：排在置顶的后面、其余
+            # 有排名的待办前面。存下的顺序就是用户看到的顺序，之后取消置顶时
+            # 待办留在原处，不会掉到新建的待办后面。
+            todo_order.write_order(
+                db, todo_order.order_with_task_behind_pinned(db, int(task_id))
+            )
             self.ensure(force=True)
             board = self.board(False)
             return {
@@ -808,13 +958,23 @@ class SnapshotStore:
                 "board": board,
             }
 
-    def update(self, task_id: int, summary: str, deadline: str = "", note: str = "") -> dict:
+    def update(
+        self,
+        task_id: int,
+        summary: str,
+        deadline: str = "",
+        note: str = "",
+        details: object = _DETAILS_MISSING,
+    ) -> dict:
         db = self._active_db()
         text = " ".join(str(summary or "").split())
         if not text:
             raise ValueError("请填写待办内容")
         if len(text) > 200:
             raise ValueError("待办内容请控制在 200 字以内")
+        details_values = (
+            None if details is _DETAILS_MISSING else normalize_details(details)
+        )
         stamp = ""
         if deadline:
             parsed = parse_iso(str(deadline))
@@ -834,10 +994,16 @@ class SnapshotStore:
                     raise ValueError("待办不存在")
                 if str(row[0] or "") != "manual":
                     raise ValueError("只能编辑自己创建的待办")
+                assignments = "summary=?, action=?, deadline=?, updated_at=?"
+                parameters = [text, note_text, stamp, iso(now_local())]
+                if details_values is not None:
+                    assignments += ", details=?"
+                    parameters.append(
+                        json.dumps(details_values, ensure_ascii=False)
+                    )
                 connection.execute(
-                    "UPDATE tasks SET summary=?, action=?, deadline=?, updated_at=? "
-                    "WHERE id=? AND source='manual'",
-                    (text, note_text, stamp, iso(now_local()), int(task_id)),
+                    f"UPDATE tasks SET {assignments} WHERE id=? AND source='manual'",
+                    (*parameters, int(task_id)),
                 )
                 connection.commit()
             except Exception:
@@ -886,6 +1052,58 @@ class SnapshotStore:
 
     def migration_rollback(self) -> dict:
         return migration.rollback(self.data_dir, APP_VERSION)
+
+
+def task_action_response(
+    store: "SnapshotStore",
+    task_id: int,
+    action: str,
+    confirm_text: object = None,
+) -> tuple[int, dict]:
+    """`tasks.action` 的服务端判定：返回 (HTTP 状态码, JSON 响应体)。
+
+    重要待办的完成/删除缺少确认短语时返回 409，并带上 `confirmationRequired`
+    与 `expectedConfirmation`；普通待办不受影响。
+    """
+    try:
+        result = store.apply_action(task_id, action, confirm_text)
+        board = store.board(False)
+    except ConfirmationRequired as error:
+        store.log(f"task action id={task_id} action={action} confirmation required")
+        return 409, dict(error.payload)
+    except ValueError as error:
+        return 400, {"ok": False, "error": str(error)}
+    except SnapshotError as error:
+        return 409, {"ok": False, "readOnly": True, "error": str(error)}
+    except sqlite3.OperationalError as error:
+        return 503, {"ok": False, "error": str(error)}
+    except Exception as error:  # noqa: BLE001
+        store.log(f"task action failed id={task_id} action={action}: {error}")
+        return 500, {"ok": False, "error": str(error)}
+    store.log(f"task action id={task_id} action={action} changed={result.get('ok')}")
+    status = 200 if result.get("ok") else 409
+    return status, {"ok": bool(result.get("ok")), "result": result, "board": board}
+
+
+def task_important_response(
+    store: "SnapshotStore",
+    task_id: int,
+    important: bool,
+) -> tuple[int, dict]:
+    """`tasks.important` 的服务端判定：返回 (HTTP 状态码, JSON 响应体)。"""
+    try:
+        result = store.set_important(task_id, important)
+    except ValueError as error:
+        return 400, {"ok": False, "error": str(error)}
+    except SnapshotError as error:
+        return 409, {"ok": False, "readOnly": True, "error": str(error)}
+    except sqlite3.OperationalError as error:
+        return 503, {"ok": False, "error": str(error)}
+    except Exception as error:  # noqa: BLE001
+        store.log(f"important failed id={task_id}: {error}")
+        return 500, {"ok": False, "error": str(error)}
+    store.log(f"important task={task_id} important={bool(important)}")
+    return 200, result
 
 
 class CollectorManager:
@@ -968,6 +1186,7 @@ CONFIG_LOCK = threading.Lock()
 # migration gate; these values are shown back to the management page but do
 # not start or stop any collector.
 SETTING_TYPES = {
+    "groups": "list",
     "dingtalk_enabled": "bool",
     "dingtalk_group_whitelist": "list",
     "wechat_enabled": "bool",
@@ -986,6 +1205,14 @@ SETTING_TYPES = {
     "community_telemetry": "bool",
     "catchup_enabled": "bool",
     "catchup_hours": "hours",
+    "vine_entry_visible": "bool",
+    "vine_tip_shown": "bool",
+    "vine_peek_on_overdue": "bool",
+    "ai_enabled": "ai",
+    "ai_provider": "ai",
+    "ai_model": "ai",
+    "ai_endpoint": "ai",
+    "ai_timeout": "ai",
     "tunnel_provider": "provider",
 }
 
@@ -995,24 +1222,11 @@ def _settings_path(data_dir: Path) -> Path:
 
 
 def _load_overrides(data_dir: Path) -> dict:
-    path = _settings_path(data_dir)
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(value, dict):
-        return {}
-    settings = value.get("settings")
-    return settings if isinstance(settings, dict) else {}
+    return load_plugin_overrides(_settings_path(data_dir))
 
 
 def _save_overrides(data_dir: Path, overrides: dict) -> None:
-    path = _settings_path(data_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"schemaVersion": 1, "settings": overrides}
-    temporary = path.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temporary, path)
+    save_plugin_overrides(_settings_path(data_dir), overrides)
 
 
 def _default_settings(legacy: SimpleNamespace | None) -> dict:
@@ -1070,13 +1284,35 @@ def _default_settings(legacy: SimpleNamespace | None) -> dict:
         "patch_auto": False,
         "catchup_enabled": False,
         "catchup_hours": 24,
+        "vine_entry_visible": True,
+        "vine_tip_shown": False,
+        "vine_peek_on_overdue": False,
+        **ai_settings.AI_SETTING_DEFAULTS,
     }
 
 
 def management_settings(legacy: SimpleNamespace | None, data_dir: Path) -> dict:
     settings = _default_settings(legacy)
     overrides = _load_overrides(data_dir)
-    settings.update({key: value for key, value in overrides.items() if key in SETTING_TYPES})
+    settings.update(
+        {
+            key: value
+            for key, value in overrides.items()
+            if key in SETTING_TYPES and key not in ai_settings.AI_SETTING_KEYS
+        }
+    )
+    ai_changes: dict[str, object] = {}
+    for key, value in overrides.items():
+        if key not in ai_settings.AI_SETTING_KEYS:
+            continue
+        ok, _error, cleaned = ai_settings.validate_ai_setting(key, value)
+        if ok:
+            ai_changes[key] = cleaned
+    try:
+        settings.update(ai_settings.apply_ai_settings(settings, ai_changes))
+    except ValueError:
+        # 损坏的手工配置不能让整个管理页不可用；保留安全默认值。
+        settings.update(ai_settings.AI_SETTING_DEFAULTS)
     settings.update(
         {
             "ok": True,
@@ -1087,11 +1323,14 @@ def management_settings(legacy: SimpleNamespace | None, data_dir: Path) -> dict:
             "note": "配置保存在插件数据目录；采集和推送仍由旧群务台负责，插件版尚未接管采集。",
         }
     )
+    settings["ai"] = ai_settings.ai_state(data_dir, settings, legacy)
     return settings
 
 
 def _valid_setting(key: str, value) -> tuple[bool, str, object]:
     kind = SETTING_TYPES[key]
+    if kind == "ai":
+        return ai_settings.validate_ai_setting(key, value)
     if kind == "bool":
         return (True, "", value) if isinstance(value, bool) else (False, f"{key} 必须是布尔值", None)
     if kind == "list":
@@ -1148,7 +1387,42 @@ def save_management_settings(data_dir: Path, payload: dict) -> tuple[bool, str, 
         return True, "", []
     with CONFIG_LOCK:
         overrides = _load_overrides(data_dir)
-        overrides.update(saved)
+        if any(key in ai_settings.AI_SETTING_KEYS for key in saved):
+            current = _default_settings(None)
+            current.update(
+                {
+                    key: value
+                    for key, value in overrides.items()
+                    if key in SETTING_TYPES and key not in ai_settings.AI_SETTING_KEYS
+                }
+            )
+            existing_ai: dict[str, object] = {}
+            for key, value in overrides.items():
+                if key not in ai_settings.AI_SETTING_KEYS:
+                    continue
+                ok, _error, cleaned = ai_settings.validate_ai_setting(key, value)
+                if ok:
+                    existing_ai[key] = cleaned
+            current.update(ai_settings.apply_ai_settings(current, existing_ai))
+            try:
+                merged = ai_settings.apply_ai_settings(current, saved)
+            except ValueError as error:
+                return False, str(error), []
+            for key in ai_settings.AI_SETTING_KEYS:
+                if key in saved or (
+                    "ai_provider" in saved and key in ("ai_endpoint", "ai_model")
+                ):
+                    overrides[key] = merged[key]
+                    saved[key] = merged[key]
+            overrides.update(
+                {
+                    key: value
+                    for key, value in saved.items()
+                    if key not in ai_settings.AI_SETTING_KEYS
+                }
+            )
+        else:
+            overrides.update(saved)
         _save_overrides(data_dir, overrides)
     return True, "", sorted(saved)
 
@@ -1345,6 +1619,14 @@ def main() -> int:
     legacy = find_legacy()
     store = SnapshotStore(data_dir, legacy)
     store.set_log(args.log_file)
+    key_migration = ai_settings.migrate_legacy_llm_key(data_dir, legacy)
+    if not key_migration.get("ok"):
+        store.log(
+            "AI key migration failed: "
+            + str(key_migration.get("reason") or "unknown")
+        )
+    elif key_migration.get("migrated"):
+        store.log("AI key migrated from legacy .env")
     collectors = CollectorManager(data_dir, legacy, args.log_file)
     migration_lock = threading.Lock()
     store.log(
@@ -1516,6 +1798,9 @@ def main() -> int:
             if path == "/api/settings":
                 self._send(200, management_settings(legacy, data_dir))
                 return
+            if path == "/api/ai/settings":
+                self._send(200, management_settings(legacy, data_dir))
+                return
             if path == "/api/health":
                 self._send(200, {"ok": True, "readOnly": True, "mode": MODE})
                 return
@@ -1605,25 +1890,10 @@ def main() -> int:
                 if not action:
                     self._send(400, {"ok": False, "error": "缺少任务动作"})
                     return
-                try:
-                    result = store.apply_action(task_id, action)
-                    board = store.board(False)
-                except ValueError as error:
-                    self._send(400, {"ok": False, "error": str(error)})
-                    return
-                except SnapshotError as error:
-                    self._send(409, {"ok": False, "readOnly": True, "error": str(error)})
-                    return
-                except sqlite3.OperationalError as error:
-                    self._send(503, {"ok": False, "error": str(error)})
-                    return
-                except Exception as error:  # noqa: BLE001
-                    store.log(f"task action failed id={task_id} action={action}: {error}")
-                    self._send(500, {"ok": False, "error": str(error)})
-                    return
-                store.log(f"task action id={task_id} action={action} changed={result.get('ok')}")
-                status_code = 200 if result.get("ok") else 409
-                self._send(status_code, {"ok": bool(result.get("ok")), "result": result, "board": board})
+                status_code, body = task_action_response(
+                    store, task_id, action, payload.get("confirmText")
+                )
+                self._send(status_code, body)
                 return
             if path == "/api/tasks/origin":
                 payload = read_payload()
@@ -1648,6 +1918,65 @@ def main() -> int:
                 except Exception as error:  # noqa: BLE001
                     store.log(f"origin failed id={task_id}: {error}")
                     self._send(500, {"ok": False, "error": str(error)})
+                    return
+                self._send(200, result)
+                return
+            if path == "/api/tasks/sources":
+                payload = read_payload()
+                if payload is None:
+                    self._send(400, {"ok": False, "error": "来源参数必须是合法 JSON"})
+                    return
+                task_id = parse_task_id(payload.get("taskId"))
+                if task_id is None:
+                    self._send(400, {"ok": False, "error": "任务 ID 无效"})
+                    return
+                try:
+                    result = store.sources(task_id)
+                except KeyError:
+                    self._send(404, {"ok": False, "error": "找不到这条待办"})
+                    return
+                except SnapshotError as error:
+                    self._send(409, {"ok": False, "readOnly": True, "error": str(error)})
+                    return
+                except sqlite3.OperationalError as error:
+                    self._send(503, {"ok": False, "error": str(error)})
+                    return
+                except Exception as error:  # noqa: BLE001
+                    store.log(f"sources failed id={task_id}: {error}")
+                    self._send(500, {"ok": False, "error": str(error)})
+                    return
+                self._send(200, result)
+                return
+            if path == "/api/tasks/summary":
+                payload = read_payload()
+                if payload is None:
+                    self._send(400, {"ok": False, "error": "总结参数必须是合法 JSON"})
+                    return
+                task_id = parse_task_id(payload.get("taskId"))
+                if task_id is None:
+                    self._send(400, {"ok": False, "error": "任务 ID 无效"})
+                    return
+                force = payload.get("force", False)
+                if type(force) is not bool:
+                    self._send(400, {"ok": False, "error": "force 必须是布尔值"})
+                    return
+                try:
+                    result = store.summary(task_id, force=force)
+                except KeyError:
+                    self._send(404, {"ok": False, "error": "找不到这条待办"})
+                    return
+                except SnapshotError as error:
+                    self._send(409, {"ok": False, "readOnly": True, "error": str(error)})
+                    return
+                except sqlite3.OperationalError as error:
+                    self._send(503, {"ok": False, "error": str(error)})
+                    return
+                except ValueError as error:
+                    self._send(400, {"ok": False, "error": str(error)})
+                    return
+                except Exception as error:  # noqa: BLE001
+                    store.log(f"summary failed id={task_id}: {type(error).__name__}")
+                    self._send(500, {"ok": False, "error": "总结服务暂时不可用"})
                     return
                 self._send(200, result)
                 return
@@ -1737,6 +2066,7 @@ def main() -> int:
                         str(payload.get("deadline") or ""),
                         str(payload.get("note") or ""),
                         str(payload.get("requestId") or ""),
+                        payload["details"] if "details" in payload else _DETAILS_MISSING,
                     )
                 except ValueError as error:
                     self._send(400, {"ok": False, "error": str(error)})
@@ -1771,6 +2101,7 @@ def main() -> int:
                         payload.get("summary"),
                         str(payload.get("deadline") or ""),
                         str(payload.get("note") or ""),
+                        payload["details"] if "details" in payload else _DETAILS_MISSING,
                     )
                 except ValueError as error:
                     self._send(400, {"ok": False, "error": str(error)})
@@ -1819,6 +2150,22 @@ def main() -> int:
                 store.log(f"pin task={task_id} pinned={pinned}")
                 self._send(200, result)
                 return
+            if path == "/api/tasks/important":
+                payload = read_payload()
+                if payload is None:
+                    self._send(400, {"ok": False, "error": "重要标记参数必须是合法 JSON"})
+                    return
+                task_id = parse_task_id(payload.get("taskId"))
+                important = payload.get("important")
+                if task_id is None:
+                    self._send(400, {"ok": False, "error": "任务 ID 无效"})
+                    return
+                if type(important) is not bool:
+                    self._send(400, {"ok": False, "error": "important 必须是布尔值"})
+                    return
+                status_code, body = task_important_response(store, task_id, important)
+                self._send(status_code, body)
+                return
             if path == "/api/settings":
                 try:
                     payload = json.loads(raw.decode("utf-8"))
@@ -1831,6 +2178,56 @@ def main() -> int:
                     return
                 result = management_settings(legacy, data_dir)
                 result["saved"] = saved
+                self._send(200, result)
+                return
+            if path == "/api/ai/settings":
+                payload = read_payload()
+                if payload is None:
+                    self._send(400, {"ok": False, "error": "AI 设置必须是合法 JSON"})
+                    return
+                if set(payload) - ai_settings.AI_SETTING_KEYS:
+                    self._send(400, {"ok": False, "error": "AI 设置包含不支持的字段"})
+                    return
+                ok, error, saved = save_management_settings(data_dir, payload)
+                if not ok:
+                    self._send(400, {"ok": False, "error": error})
+                    return
+                result = management_settings(legacy, data_dir)
+                result["saved"] = saved
+                self._send(200, result)
+                return
+            if path == "/api/ai/key":
+                payload = read_payload()
+                if payload is None:
+                    self._send(400, {"ok": False, "error": "密钥参数必须是合法 JSON"})
+                    return
+                try:
+                    key_result = ai_settings.save_api_key(data_dir, payload)
+                except ValueError as error:
+                    self._send(400, {"ok": False, "error": str(error)})
+                    return
+                except SecretRepositoryError as error:
+                    self._send(400, {"ok": False, "error": str(error)})
+                    return
+                result = management_settings(legacy, data_dir)
+                result.update(key_result)
+                result["saved"] = ["ai_api_key"]
+                self._send(200, result)
+                return
+            if path == "/api/ai/test":
+                payload = read_payload()
+                if payload is None:
+                    self._send(400, {"ok": False, "error": "测试参数必须是合法 JSON"})
+                    return
+                result = ai_settings.test_ai_connection(
+                    data_dir, management_settings(legacy, data_dir), payload
+                )
+                self._send(200, result)
+                return
+            if path == "/api/ai/migrate":
+                migration_result = ai_settings.migrate_legacy_llm_key(data_dir, legacy)
+                result = management_settings(legacy, data_dir)
+                result["migration"] = migration_result
                 self._send(200, result)
                 return
             if path == "/api/login/chaoxing/auto":

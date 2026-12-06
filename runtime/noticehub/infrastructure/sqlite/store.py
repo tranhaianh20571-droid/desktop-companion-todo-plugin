@@ -333,6 +333,15 @@ def _clean_sequence(values: Any, *, unique: bool = False) -> list[str]:
     return list(dict.fromkeys(cleaned)) if unique else cleaned
 
 
+def _clean_details(values: Any) -> list[str]:
+    """Details 保留纯文本原貌，尤其是元素内部的换行和空行。"""
+    if values is None:
+        return []
+    if isinstance(values, str):
+        values = [values]
+    return [str(item) for item in values if str(item) != ""]
+
+
 def _detail_text(detail: Any) -> str:
     if detail is None or detail == "":
         return ""
@@ -1223,7 +1232,7 @@ class Store:
                     str(action or ""),
                     str(audience or ""),
                     str(condition or ""),
-                    _json_text(_clean_sequence(details)),
+                    _json_text(_clean_details(details)),
                     str(category or "info"),
                     _as_int(importance, 3),
                     str(deadline or ""),
@@ -1290,6 +1299,19 @@ class Store:
             return [row[0] for row in connection.execute(
                 'SELECT DISTINCT msg_id FROM task_sources WHERE task_id=? ORDER BY msg_id', (task_id,)
             )]
+
+    def task_source_messages(self, task_id: int) -> list[dict[str, Any]]:
+        """关联来源与可读消息；悬空 msg_id 保留为 None，交由用例标记缺失。"""
+        with self._connect() as connection:
+            rows = connection.execute(
+                'SELECT s.msg_id AS source_id, MAX(s.media) AS media_enabled,'
+                ' m.source, m.group_id, m.group_name, m.ts, m.received_at,'
+                ' m.source_text, m.content'
+                ' FROM task_sources s LEFT JOIN messages m USING(msg_id)'
+                ' WHERE s.task_id=? GROUP BY s.msg_id ORDER BY s.msg_id',
+                (task_id,),
+            ).fetchall()
+            return [dict(row) for row in rows]
 
     def task_media_source_ids(self, task_id: int) -> list[str]:
         with self._connect() as connection:

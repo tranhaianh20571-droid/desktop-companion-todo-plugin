@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "com.desktopcompanion.todo",
   "name": "待办",
-  "version": "0.9.58",
+  "version": "0.12.4",
   "engines": {
-    "pet": ">=0.1.0, <0.2.0",
+    "pet": ">=0.1.1, <0.2.0",
     "api": 1
   },
   "entry": {
@@ -12,9 +12,11 @@
   },
   "contributes": {
     "menu": {
-      "label": "待办",
-      "icon": "ui/icon.svg",
-      "order": 10
+      "label": "种下藤蔓",
+      "icon": "ui/icon-vine.png",
+      "order": 10,
+      "hidden": true,
+      "window": "vine"
     },
     "settings": [
       {
@@ -42,6 +44,14 @@
         "height": 700,
         "minWidth": 560,
         "minHeight": 400
+      },
+      {
+        "id": "vine",
+        "title": "藤蔓待办",
+        "ui": "ui/vine/index.html",
+        "role": "edge",
+        "autostart": true,
+        "width": 480
       }
     ]
   },
@@ -92,6 +102,20 @@
         "maxBytes": 2097152
       },
       {
+        "id": "tasks.sources",
+        "method": "POST",
+        "path": "/api/tasks/sources",
+        "timeoutMs": 15000,
+        "maxBytes": 2097152
+      },
+      {
+        "id": "tasks.summary",
+        "method": "POST",
+        "path": "/api/tasks/summary",
+        "timeoutMs": 25000,
+        "maxBytes": 1048576
+      },
+      {
         "id": "tasks.media",
         "method": "POST",
         "path": "/api/tasks/media",
@@ -123,6 +147,13 @@
         "id": "tasks.pin",
         "method": "POST",
         "path": "/api/tasks/pin",
+        "timeoutMs": 15000,
+        "maxBytes": 2097152
+      },
+      {
+        "id": "tasks.important",
+        "method": "POST",
+        "path": "/api/tasks/important",
         "timeoutMs": 15000,
         "maxBytes": 2097152
       },
@@ -221,6 +252,41 @@
         "id": "settings.save",
         "method": "POST",
         "path": "/api/settings",
+        "timeoutMs": 10000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "ai.get",
+        "method": "GET",
+        "path": "/api/ai/settings",
+        "timeoutMs": 10000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "ai.save",
+        "method": "POST",
+        "path": "/api/ai/settings",
+        "timeoutMs": 10000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "ai.key",
+        "method": "POST",
+        "path": "/api/ai/key",
+        "timeoutMs": 10000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "ai.test",
+        "method": "POST",
+        "path": "/api/ai/test",
+        "timeoutMs": 125000,
+        "maxBytes": 1048576
+      },
+      {
+        "id": "ai.migrate",
+        "method": "POST",
+        "path": "/api/ai/migrate",
         "timeoutMs": 10000,
         "maxBytes": 1048576
       },

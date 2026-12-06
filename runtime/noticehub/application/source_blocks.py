@@ -84,6 +84,11 @@ def _display(text):
     return _SECRET.sub('[凭据已省略]', _INLINE.sub('[媒体数据已省略]', text))
 
 
+def display_source_text(value):
+    """对未结构化的消息文本复用同一套 URL、凭据与内链媒体过滤策略。"""
+    return _display(_string(value))
+
+
 def _text(value):
     return {'type': 'text', 'text': value}
 

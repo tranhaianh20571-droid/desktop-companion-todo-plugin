@@ -1396,6 +1396,62 @@ def _post_chat(endpoint: str, payload: Mapping[str, Any], api_key: str, timeout:
         raise RuntimeError("模型接口返回结构不认识（缺 choices[0].message.content）") from error
 
 
+def chat_completion(
+    messages: Sequence[Mapping[str, Any]],
+    api_key: str,
+    model: str,
+    endpoint: str,
+    timeout: int = 60,
+    *,
+    max_tokens: int = 16,
+    retries: int = 0,
+    backoff: float = 0.0,
+    backend: str = "openai",
+) -> str:
+    """调用 OpenAI 兼容 Chat Completions 接口并返回文本内容。
+
+    这是运行时面向插件与网页设置的公开入口：请求格式、JSON 解析和有限重试都
+    沿用既有模型精炼链路。调用方负责决定提示词；本函数不记录请求头或响应体。
+    """
+    from noticehub.platform.retry import (  # 延迟导入避免环
+        LLMRequestError,
+        call_with_retries,
+        llm_should_retry,
+    )
+
+    selected = str(backend or "openai").strip().lower() or "openai"
+    target = str(endpoint or "").strip() or (
+        _OLLAMA_ENDPOINT if selected == "ollama" else _DEFAULT_ENDPOINT
+    )
+    payload: dict[str, Any] = {
+        "model": str(model or "").strip(),
+        "temperature": 0.1,
+        "max_tokens": max(1, int(max_tokens)),
+        "messages": list(messages),
+    }
+    if selected == "ollama" or "11434" in target or "localhost" in target:
+        payload["think"] = False
+        payload["reasoning_effort"] = "none"
+
+    def once() -> str:
+        try:
+            return _post_chat(target, payload, str(api_key or ""), max(1, int(timeout)))
+        except urllib.error.HTTPError as error:
+            raise LLMRequestError(
+                f"LLM 请求失败: HTTP {error.code}", status=int(error.code)
+            ) from error
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            raise LLMRequestError(f"LLM 请求失败: {error}") from error
+
+    return call_with_retries(
+        once,
+        retries=max(0, int(retries)),
+        backoff=max(0.0, float(backoff)),
+        should_retry=llm_should_retry,
+        label="模型连接",
+    )
+
+
 def _merge_refined(items: Sequence[Mapping[str, Any]], refined: Any) -> list[dict[str, Any]]:
     """把模型结果并回原条目：只覆盖文案类字段，消息本体不动。"""
     if isinstance(refined, Mapping):

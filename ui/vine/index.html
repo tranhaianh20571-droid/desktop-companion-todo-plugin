@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>藤蔓待办</title>
+  <link rel="stylesheet" href="./vine.css">
+</head>
+<body>
+  <main class="vine" id="vine" data-mode="stub" aria-label="藤蔓待办入口">
+    <div class="vine__crown" id="vine-crown" aria-hidden="true"></div>
+    <button type="button" class="vine__top" id="vine-top" aria-label="展开待办" title="展开待办"></button>
+    <div class="vine__growth" id="vine-growth">
+      <div class="vine__scroll" id="vine-scroll">
+        <svg class="vine__stem" id="vine-stem" width="480" aria-hidden="true"></svg>
+        <div class="vine__leaves" id="vine-leaves" aria-hidden="true"></div>
+        <div class="vine__hang" id="vine-hang" role="list" aria-label="进行中的待办" aria-hidden="true"></div>
+        <div class="vine__slot" id="vine-slot" aria-hidden="true"></div>
+      </div>
+    </div>
+    <button type="button" class="vine__tip" id="vine-tip" aria-label="展开待办" title="展开待办">
+      <img src="../assets/vine/curl.webp" alt="" draggable="false">
+      <span class="vine__tip__plus" aria-hidden="true">＋ 新建</span>
+    </button>
+    <div class="vine__status" id="vine-status" role="status" aria-live="polite" hidden></div>
+    <span class="vine__readonly" id="vine-readonly" hidden>只读</span>
+    <p class="vine__empty" id="vine-empty" aria-hidden="true">这片海很安静 · 点藤尖新建</p>
+    <span class="vine__ripple" id="vine-ripple" aria-hidden="true"></span>
+  </main>
+  <aside class="vine__detail" id="vine-detail" aria-label="待办详情" hidden></aside>
+  <div class="vine__menu" id="vine-menu" role="menu" aria-label="操作菜单" hidden></div>
+  <div class="vine__confirm" id="vine-confirm" role="dialog" aria-modal="true" aria-label="确认操作" hidden></div>
+  <div class="vine__toast" id="vine-toast" role="status" aria-live="polite" aria-hidden="true">
+    <span id="vine-toast-text"></span>
+    <button type="button" id="vine-toast-action" hidden>撤销</button>
+  </div>
+  <div class="vine__effects" id="vine-effects" aria-hidden="true"></div>
+  <script type="module" src="./vine.js"></script>
+</body>
+</html>

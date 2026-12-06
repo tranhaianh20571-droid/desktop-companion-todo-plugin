@@ -6,9 +6,10 @@
 
 以下目录和文件由本仓库作者编写：
 
-- `bin/`（sidecar、采集器、迁移、排序）
-- `ui/`（待办弹层、管理页、图标）
+- `bin/`（sidecar、采集器、迁移、排序、AI 设置与密钥库）
+- `ui/`（藤蔓入口、待办弹层、管理页、图标）
 - `plugin.json`、`build.py`、`requirements.txt`、`README.md`
+- `AGENTS.md`、`GLOSSARY.md`、`docs/`
 
 这些代码采用 [PolyForm Noncommercial License 1.0.0](LICENSE)（与下述运行时保持一致），
 仅供非商业用途使用、修改和分发。
@@ -23,23 +24,25 @@
 - **拷贝范围**：上游 `noticehub/` 包与 `qq_digest.py`，未包含其网页前端入口、托盘启动器、测试与打包脚本
 - **本地修改**（均未回传上游）。相对上述提交：
 
-  修改的 14 个文件：
+  修改的 16 个文件：
 
+  - `noticehub/README.md`
   - `noticehub/application/ingest.py`、`schedule.py`
   - `noticehub/delivery/service.py`
   - `noticehub/infrastructure/sqlite/store.py`
   - `noticehub/ingest/summarizer.py`
   - `noticehub/qq/bot.py`、`napcat_admin.py`
   - `noticehub/receivers/dingtalk_receiver.py`、`receiver.py`、`wechat_receiver.py`
-  - `noticehub/web/inbox.py`、`webapp.py`、`web_static/page.html`
+  - `noticehub/web/inbox.py`、`webapp.py`、`web_static/README.md`、`web_static/page.html`
   - `qq_digest.py`
 
-  新增的 5 个文件（本仓库编写）：
+  新增的文件（本仓库编写）：
 
-  - `noticehub/application/source_blocks.py`、`source_media.py`、`source_media_fetch.py`、`task_source_view.py`
+  - `noticehub/application/source_blocks.py`、`source_media.py`、`source_media_fetch.py`、`task_source_view.py`、`task_sources.py`
+  - `noticehub/platform/llm_presets.py`、`task_display_summary.py`
   - `noticehub/receivers/media_intake.py`
 
-  其余 92 个文件与上游提交逐字节相同。
+  其余文件与上游提交逐字节相同。
 
  PolyForm Noncommercial 要求：再分发时须附带许可证全文或其链接，并说明做过修改。
 如果您再分发本仓库或其构建产物，请保留本文件与 `LICENSE`。

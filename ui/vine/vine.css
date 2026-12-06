@@ -1,0 +1,709 @@
+:root {
+  color-scheme: dark;
+  --font: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --cyan: 84, 206, 240;
+  --coral: 255, 112, 96;
+  --amber: 255, 184, 72;
+  --important: 110, 231, 183;
+  --anchor-x: 275px;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+}
+
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
+body { font: 13px/1.45 var(--font); color: #e9f3f7; user-select: none; }
+[hidden] { display: none !important; }
+
+.vine {
+  position: fixed;
+  inset: 0;
+  width: 480px;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  transform-origin: var(--anchor-x) 0;
+  animation: vine-sway 7s ease-in-out infinite;
+}
+
+.vine__crown,
+.vine__growth,
+.vine__scroll,
+.vine__leaves,
+.vine__hang { position: absolute; left: 0; top: 0; width: 480px; }
+.vine__crown { height: 0; z-index: 2; transition: transform .7s var(--ease); }
+.vine.is-hidden .vine__crown { transform: translateY(-46px); }
+.vine.is-peek .vine__crown { transform: translateY(-16px); }
+.vine__growth {
+  height: 34.48px;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+  transition: height .8s var(--ease);
+}
+.vine__scroll { height: 0; transform: translateY(var(--scroll, 0)); will-change: transform; }
+.vine.is-dragging .vine__growth { transition: none; }
+
+.vine__stem {
+  position: absolute;
+  left: 0;
+  top: -30px;
+  width: 480px;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 0 3px rgba(80, 220, 200, .25));
+}
+
+/* 只有藤茎笔触和顶簇叶片本身接收指针事件；透明区域仍保持穿透。 */
+.vine__stem path { pointer-events: stroke; cursor: pointer; }
+.vine__crown .leaf img { pointer-events: auto; cursor: pointer; }
+
+.leaf { position: absolute; width: 0; height: 0; pointer-events: none; }
+.leaf__rot { position: absolute; left: 0; top: 0; }
+.leaf img {
+  position: absolute;
+  display: block;
+  transform-origin: 50% 97%;
+  animation: leaf-sway var(--duration, 5s) ease-in-out infinite;
+  animation-delay: var(--delay, 0s);
+  filter: saturate(.8) brightness(.9);
+  opacity: .9;
+  -webkit-user-drag: none;
+}
+
+.vine__top {
+  position: absolute;
+  left: calc(var(--anchor-x) - 22px);
+  top: 0;
+  z-index: 3;
+  width: 44px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 0 0 12px 12px;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.vine__top:hover { background: rgba(var(--cyan), .07); box-shadow: inset 0 -1px rgba(var(--cyan), .35); }
+.vine__top:focus-visible { outline: 1px solid rgba(var(--cyan), .8); outline-offset: -2px; }
+.vine.is-hidden .vine__top,
+.vine.is-peek .vine__top { visibility: hidden; pointer-events: none; }
+
+.vine__tip {
+  position: absolute;
+  z-index: 4;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 40% 40% 46% 46%;
+  background: transparent;
+  overflow: hidden;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: none;
+  filter: drop-shadow(0 0 7px rgba(90, 225, 240, .45));
+  transition: top .8s var(--ease), left .8s var(--ease), width .5s var(--ease), height .5s var(--ease), transform .12s ease-out, filter .4s;
+}
+.vine__tip.is-tugging { transition: none; }
+.vine__tip img {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  display: block;
+  width: 100%;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  -webkit-mask-image: linear-gradient(transparent 0, #000 18%);
+  mask-image: linear-gradient(transparent 0, #000 18%);
+}
+.vine__tip::before {
+  content: "";
+  position: absolute;
+  left: 46%;
+  top: 70%;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(var(--glow, var(--cyan)), .5), rgba(var(--glow, var(--cyan)), 0) 68%);
+  opacity: 0;
+  transition: opacity .4s;
+}
+.vine__tip[data-glow]::before { opacity: 1; animation: tip-halo 2.4s ease-in-out infinite; }
+.vine__tip[data-glow="coral"] { --glow: var(--coral); filter: drop-shadow(0 0 8px rgba(var(--coral), .7)); }
+.vine__tip[data-glow="amber"] { --glow: var(--amber); filter: drop-shadow(0 0 8px rgba(var(--amber), .7)); }
+.vine__tip:hover { filter: drop-shadow(0 0 12px rgba(120, 240, 250, .85)) brightness(1.12); }
+.vine__tip:focus-visible { outline: 1px solid rgba(var(--cyan), .9); outline-offset: 2px; }
+.vine__tip__plus {
+  position: absolute;
+  left: 78%;
+  top: 62%;
+  color: rgb(var(--cyan));
+  font-size: 11px;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px #000;
+  opacity: 0;
+  transition: opacity .25s;
+  pointer-events: none;
+}
+.vine__tip:hover .vine__tip__plus { opacity: 1; }
+
+.vine__card {
+  position: absolute;
+  z-index: 2;
+  min-height: 84px;
+  padding: 10px 13px;
+  border: 1.5px solid rgba(var(--tone), .78);
+  border-radius: 13px;
+  pointer-events: auto;
+  cursor: default;
+  touch-action: none;
+  --tone: var(--cyan);
+  background: linear-gradient(165deg, rgba(30, 52, 64, .66), rgba(14, 28, 38, .6));
+  backdrop-filter: blur(9px) saturate(1.25);
+  box-shadow: 0 0 14px -1px rgba(var(--tone), .5), inset 0 0 18px -6px rgba(var(--tone), .35), 0 14px 26px -14px rgba(0, 0, 0, .85);
+  opacity: 0;
+  transform-origin: calc(100% - 26px) -6px;
+  animation: card-lag 7s ease-in-out var(--phase, 0s) infinite;
+  transition: left .45s var(--ease), top .45s var(--ease), opacity .25s var(--ease), transform .3s var(--ease), box-shadow .3s, filter .3s;
+}
+.vine__card--right { transform-origin: 26px -6px; }
+.vine__card.is-draggable { cursor: grab; }
+.vine.is-open .vine__card.is-dragging {
+  z-index: 8;
+  cursor: grabbing;
+  animation: none;
+  transform: scale(1.06) rotate(-1.5deg);
+  box-shadow: 0 0 26px rgba(var(--tone), .6), 0 26px 40px -16px rgba(0, 0, 0, .9);
+  transition: transform .2s var(--ease), box-shadow .2s;
+}
+.vine.is-open .vine__card.is-dragging .vine__tendril { opacity: 0; }
+.vine__card.is-nudge { animation: card-nudge .42s ease-in-out; }
+@keyframes card-nudge {
+  20% { translate: 0 5px; }
+  45% { translate: 0 -3px; }
+  70% { translate: 0 2px; }
+  100% { translate: 0 0; }
+}
+.vine__slot {
+  position: absolute;
+  z-index: 1;
+  height: 58px;
+  border: 1.5px dashed rgba(var(--cyan), .55);
+  border-radius: 13px;
+  background: rgba(var(--cyan), .06);
+  opacity: 0;
+  transition: left .3s var(--ease), top .3s var(--ease), width .3s, opacity .2s;
+  pointer-events: none;
+}
+.vine__slot.is-on { opacity: 1; }
+.vine.is-open .vine__card {
+  opacity: 1;
+  animation:
+    card-lag 7s ease-in-out var(--phase, 0s) infinite,
+    card-appear .4s var(--ease) var(--in-delay, 0s) both;
+}
+.vine:not(.is-open) .vine__card { pointer-events: none; transition-delay: 0s; }
+.vine__card[data-tone="overdue"] {
+  --tone: var(--coral);
+  background: linear-gradient(165deg, rgba(70, 36, 36, .62), rgba(36, 20, 22, .58));
+}
+.vine__card[data-tone="urgent"] {
+  --tone: var(--amber);
+  background: linear-gradient(165deg, rgba(66, 50, 28, .62), rgba(34, 26, 16, .58));
+}
+.vine__card.is-lit,
+.vine__card:hover {
+  transform: scale(1.045);
+  filter: brightness(1.16);
+  box-shadow: 0 0 0 1px rgba(255, 214, 120, .5), 0 0 30px -2px rgba(255, 200, 90, .5), inset 0 0 18px -6px rgba(var(--tone), .35), 0 16px 30px -14px rgba(0, 0, 0, .85);
+}
+
+.vine__card__title {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: #f3f9fb;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: .01em;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.vine__card__chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.vine__card__title,
+.vine__chip { cursor: text; user-select: text; }
+.vine__card__title::selection,
+.vine__chip::selection,
+.vine__detail ::selection { color: #f1fcff; background: #176081; }
+.vine__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 7px;
+  overflow: hidden;
+  border-radius: 7px;
+  color: rgb(var(--tone));
+  background: rgba(var(--tone), .16);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.vine__chip--muted { color: rgba(222, 238, 244, .74); background: rgba(255, 255, 255, .08); }
+.vine__chip--important { color: rgb(var(--important)); background: rgba(var(--important), .16); }
+.vine__chip svg { flex: 0 0 auto; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 标题前的紧迫度修饰词：颜色沿用现有 tone 体系，越靠后越收敛。 */
+.vine__urgency { --urgency: var(--cyan); color: rgb(var(--urgency)); font-weight: 700; }
+.vine__urgency[data-urgency="overdue"] { --urgency: var(--coral); }
+.vine__urgency[data-urgency="urgent"] { --urgency: var(--amber); }
+.vine__urgency[data-urgency="today"] { --urgency: var(--amber); }
+.vine__urgency[data-urgency="soon"] { --urgency: var(--cyan); }
+.vine__urgency[data-urgency="week"] { --urgency: var(--cyan); opacity: .85; }
+.vine__urgency[data-urgency="todo"] { --urgency: 148, 176, 192; font-weight: 600; }
+.vine__pin {
+  position: absolute;
+  left: 10px;
+  top: -9px;
+  width: 18px;
+  height: 18px;
+  color: rgb(var(--cyan));
+  filter: drop-shadow(0 0 4px rgba(var(--cyan), .8));
+}
+.vine__tendril { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+
+.vine__status {
+  position: absolute;
+  left: calc(var(--anchor-x) - 180px);
+  top: 104px;
+  z-index: 5;
+  width: 360px;
+  padding: 10px 12px;
+  border: 1px solid rgba(var(--cyan), .28);
+  border-radius: 12px;
+  background: rgba(12, 26, 36, .88);
+  box-shadow: 0 12px 28px -12px #000;
+  pointer-events: auto;
+  text-align: center;
+}
+.vine__status button {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border: 1px solid rgba(var(--cyan), .4);
+  border-radius: 7px;
+  color: rgb(var(--cyan));
+  background: rgba(var(--cyan), .1);
+  font: inherit;
+  cursor: pointer;
+}
+.vine__readonly {
+  position: absolute;
+  left: calc(var(--anchor-x) + 30px);
+  top: 8px;
+  z-index: 5;
+  padding: 1px 7px;
+  border: 1px solid rgba(var(--amber), .45);
+  border-radius: 7px;
+  color: rgba(255, 208, 128, .9);
+  background: rgba(50, 38, 20, .72);
+  font-size: 11px;
+  line-height: 18px;
+  pointer-events: none;
+}
+.vine__empty {
+  position: absolute;
+  left: calc(var(--anchor-x) - 150px);
+  top: 196px;
+  z-index: 3;
+  width: 300px;
+  margin: 0;
+  color: rgba(220, 240, 246, .78);
+  font-size: 12px;
+  text-align: center;
+  text-shadow: 0 1px 4px #000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .5s .5s;
+}
+.vine.is-open .vine__empty.is-on { opacity: 1; }
+.vine__ripple {
+  position: absolute;
+  top: -12px;
+  left: calc(var(--anchor-x) - 45px);
+  z-index: 4;
+  width: 90px;
+  height: 24px;
+  border: 1px solid rgba(var(--cyan), .7);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+.vine.is-peek .vine__ripple { animation: vine-ripple 1.4s ease-out infinite; }
+
+/* ── 卡片操作 ─────────────────────────────────────── */
+.vine__done {
+  position: absolute;
+  right: -9px;
+  bottom: -9px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  border: 1px solid rgba(var(--tone), .72);
+  border-radius: 50%;
+  background: #12303a;
+  color: rgb(var(--tone));
+  box-shadow: 0 0 12px rgba(var(--tone), .28);
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0;
+  transform: scale(.7);
+  transition: opacity .2s var(--ease), transform .2s var(--ease);
+  cursor: pointer;
+}
+.vine__done svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.vine__card:hover .vine__done,
+.vine__done:focus-visible { opacity: 1; transform: none; }
+.vine__done:disabled { opacity: 0; transform: scale(.7); }
+.vine.is-open .vine__card.is-falling {
+  z-index: 8;
+  pointer-events: none;
+  animation: card-fall .9s cubic-bezier(.4, 0, .7, .4) forwards;
+}
+.vine.is-open .vine__card.is-dismissing {
+  z-index: 8;
+  pointer-events: none;
+  animation: card-dismiss .3s var(--ease) forwards;
+}
+@keyframes card-fall {
+  to { transform: translateY(46px) rotate(-7deg) scale(.92); opacity: 0; }
+}
+@keyframes card-dismiss {
+  to { transform: translateX(18px) scale(.94); opacity: 0; }
+}
+
+/* ── 藤上新建 / 原位编辑 ───────────────────────────── */
+.vine.is-open .vine__card--composing {
+  z-index: 7;
+  cursor: text;
+  background: linear-gradient(165deg, rgba(12, 42, 68, .97), rgba(5, 24, 43, .96));
+  animation: card-lag 7s ease-in-out var(--phase, 0s) infinite;
+}
+.vine__card--composing:hover { transform: none; }
+.vine.is-open .vine__card--editing {
+  z-index: 7;
+  cursor: text;
+  background: linear-gradient(165deg, rgba(12, 42, 68, .97), rgba(5, 24, 43, .96));
+  animation: card-lag 7s ease-in-out var(--phase, 0s) infinite;
+}
+.vine__card--editing:hover { transform: none; }
+.vine__editor { display: grid; gap: 7px; }
+.vine__editor__head { display: flex; align-items: center; justify-content: space-between; color: #ffd88a; font-size: 10px; font-weight: 700; letter-spacing: .06em; }
+.vine__editor__close { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #89a9c0; cursor: pointer; }
+.vine__editor__close:hover { background: rgba(132, 205, 235, .1); color: #e9f8ff; }
+.vine__editor__close svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.vine__editor__title,
+.vine__editor__details,
+.vine__editor__note,
+.vine__editor__date {
+  width: 100%;
+  border: 1px solid rgba(159, 216, 245, .18);
+  border-radius: 7px;
+  outline: none;
+  background: rgba(4, 22, 40, .62);
+  color: #eef8ff;
+  font: inherit;
+}
+.vine__editor__title { height: 32px; padding: 0 8px; font-size: 13px; font-weight: 600; }
+.vine__editor__details { min-height: 104px; padding: 6px 8px; font-size: 11px; line-height: 1.55; resize: vertical; }
+.vine__editor__note { min-height: 52px; padding: 6px 8px; font-size: 11px; line-height: 1.5; resize: vertical; }
+.vine__editor__date { height: 30px; padding: 0 7px; color-scheme: dark; font-size: 11px; }
+.vine__editor__title:focus,
+.vine__editor__details:focus,
+.vine__editor__note:focus,
+.vine__editor__date:focus { border-color: rgba(140, 226, 252, .72); box-shadow: 0 0 0 2px rgba(92, 205, 242, .16); }
+.vine__editor__title::placeholder,
+.vine__editor__details::placeholder,
+.vine__editor__note::placeholder { color: #6c8da7; font-weight: 400; }
+.vine__editor__error { color: #ffb1a8; font-size: 9.5px; line-height: 1.45; }
+.vine__editor__more { border-top: 1px solid rgba(159, 216, 245, .12); padding-top: 6px; }
+.vine__editor__summary { color: #9feaff; font-size: 10px; cursor: pointer; }
+.vine__editor__fields { display: grid; gap: 6px; margin-top: 7px; }
+.vine__editor__label { color: #86a8c0; font-size: 9px; }
+.vine__editor__actions { display: flex; justify-content: flex-end; gap: 6px; }
+.vine__editor__button { height: 27px; padding: 0 9px; border-radius: 7px; font: inherit; font-size: 10px; font-weight: 700; cursor: pointer; }
+.vine__editor__button--primary { border: 1px solid rgba(var(--cyan), .5); background: rgba(var(--cyan), .18); color: #eafaff; }
+.vine__editor__button--ghost { border: 1px solid rgba(159, 216, 245, .16); background: rgba(97, 177, 213, .06); color: #b6d4e8; }
+.vine__editor__button:disabled { opacity: .5; cursor: default; }
+
+/* ── 详情面板 ─────────────────────────────────────── */
+.vine__detail {
+  position: fixed;
+  left: 12px;
+  top: 54px;
+  z-index: 30;
+  width: 244px;
+  max-height: calc(100% - 70px);
+  padding: 12px;
+  overflow-y: auto;
+  border: 1px solid rgba(159, 216, 245, .22);
+  border-radius: 14px;
+  background: linear-gradient(165deg, rgba(13, 43, 70, .96), rgba(5, 24, 43, .94));
+  box-shadow: 0 24px 48px -18px rgba(0, 0, 0, .82), inset 0 1px rgba(255, 255, 255, .05);
+  backdrop-filter: blur(16px) saturate(1.2);
+  pointer-events: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(138, 151, 168, .32) transparent;
+  user-select: text;
+}
+.vine__detail button { user-select: none; }
+.vine__detail__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.vine__detail__eyebrow { color: #86a8c0; font-size: 9px; font-weight: 700; letter-spacing: .08em; }
+.vine__detail__close { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: #89a9c0; cursor: pointer; }
+.vine__detail__close:hover { background: rgba(125, 203, 234, .1); color: #eef9ff; }
+.vine__detail__close svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.vine__detail__title { margin: 8px 0 0; color: #eef8ff; font-size: 16px; line-height: 1.45; font-weight: 700; overflow-wrap: anywhere; }
+.vine__detail__mention { color: #9feaff; font-weight: 500; }
+.vine__detail__flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.vine__detail__flag { padding: 1px 7px; border-radius: 999px; background: rgba(122, 197, 229, .12); color: #bfe2f2; font-size: 9px; }
+.vine__detail__flag--overdue { background: rgba(255, 115, 105, .12); color: #ffb1a8; }
+.vine__detail__flag--urgent { background: rgba(255, 192, 83, .12); color: #ffd078; }
+.vine__detail__flag--pinned { background: rgba(200, 182, 255, .12); color: #d8ccff; }
+.vine__detail__flag--important { background: rgba(var(--important), .14); color: rgb(var(--important)); }
+.vine__detail__info { display: grid; gap: 7px; margin-top: 11px; padding: 9px; border: 1px solid rgba(159, 216, 245, .13); border-radius: 10px; background: rgba(103, 180, 215, .055); }
+.vine__detail__source { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; color: #b4cfe2; font-size: 10px; }
+.vine__detail__platform { padding: 1px 6px; border-radius: 999px; background: rgba(122, 197, 229, .12); color: #bfe2f2; font-size: 9px; font-weight: 600; }
+.vine__detail__source-text { flex: 1 0 100%; color: #b9d3e7; line-height: 1.5; overflow-wrap: anywhere; }
+.vine__detail__facts { display: flex; flex-wrap: wrap; gap: 5px; }
+.vine__detail__fact { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 2px 7px; border: 1px solid rgba(159, 216, 245, .12); border-radius: 999px; background: rgba(103, 180, 215, .07); color: #a9c7db; font-size: 9px; }
+.vine__detail__fact svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.vine__detail__fact b { color: #7f9fb8; font-weight: 500; }
+.vine__detail__fact--deadline { border-color: rgba(var(--amber), .24); background: rgba(var(--amber), .1); color: #ffda95; }
+.vine__detail__fact--deadline b { color: inherit; }
+.vine__detail__note { margin: 9px 0 0; padding: 8px 9px; border-radius: 9px; background: rgba(255, 255, 255, .035); color: #b9d3e7; font-size: 10px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vine__detail__details { display: grid; gap: 7px; margin-top: 9px; }
+.vine__detail__details-text { margin: 0; padding: 8px 9px; border-radius: 9px; background: rgba(255, 255, 255, .035); color: #b9d3e7; font-size: 10px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vine__detail__ai { display: grid; gap: 7px; margin-top: 11px; padding: 9px; border: 1px solid rgba(var(--cyan), .2); border-radius: 10px; background: linear-gradient(150deg, rgba(var(--cyan), .09), rgba(255, 255, 255, .025)); }
+.vine__detail__ai-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.vine__detail__ai-label { color: #9feaff; font-size: 9.5px; font-weight: 700; letter-spacing: .04em; }
+.vine__detail__ai-cache { padding: 1px 6px; border-radius: 999px; background: rgba(122, 197, 229, .12); color: #8fb8ce; font-size: 8.5px; }
+.vine__detail__ai-summary { margin: 0; color: #d8edf7; font-size: 10.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vine__detail__ai-time {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: rgba(var(--amber), .14);
+  color: #ffda95;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.vine__detail__ai-highlights { padding: 6px 8px; border-inline-start: 2px solid rgba(var(--cyan), .55); border-radius: 6px; background: rgba(var(--cyan), .07); }
+.vine__detail__ai-points-label { margin: 0 0 4px; color: #9feaff; font-size: 9.5px; font-weight: 700; }
+.vine__detail__ai-points { display: grid; gap: 4px; margin: 0; padding-left: 14px; color: #e3f7fc; font-size: 10px; font-weight: 600; line-height: 1.65; overflow-wrap: anywhere; }
+.vine__detail__ai-points li::marker { color: rgb(var(--cyan)); }
+.vine__detail__ai-error { margin: 0; color: #ffb1a8; font-size: 9.5px; line-height: 1.55; }
+.vine__detail__ai-notice { margin: 0; color: #9feaff; font-size: 9.5px; line-height: 1.55; }
+.vine__detail__ai-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.vine__detail__ai-button { min-height: 26px; padding: 0 8px; border: 1px solid rgba(169, 227, 252, .16); border-radius: 8px; background: rgba(130, 201, 231, .07); color: #b9d8eb; font: inherit; font-size: 9px; cursor: pointer; }
+.vine__detail__ai-button--primary { border-color: rgba(var(--cyan), .35); background: rgba(var(--cyan), .13); color: #eafaff; }
+.vine__detail__ai-button:hover { background: rgba(130, 201, 231, .14); color: #eef9ff; }
+.vine__detail__ai-button:disabled { opacity: .5; cursor: default; }
+.vine__detail__origin { margin-top: 11px; padding-top: 10px; border-top: 1px solid rgba(159, 216, 245, .12); }
+.vine__detail__origin-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.vine__detail__origin-title { color: #9feaff; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
+.vine__detail__origin-toggle { padding: 0; border: 0; background: transparent; color: #9feaff; font: inherit; font-size: 10px; font-weight: 600; cursor: pointer; }
+.vine__detail__origin-toggle:hover { color: #d2f6ff; }
+.vine__detail__origin-body { display: grid; gap: 7px; margin-top: 8px; }
+.vine__detail__origin-sources { display: grid; gap: 7px; }
+.vine__detail__origin-text--title { color: #e5f5ff; font-weight: 600; }
+.vine__detail__source-section { display: grid; gap: 5px; padding: 7px 8px; border: 1px solid rgba(159, 216, 245, .1); border-radius: 9px; background: rgba(103, 180, 215, .035); }
+.vine__detail__source-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; }
+.vine__detail__source-label { color: #9fc4dc; font-size: 9.5px; font-weight: 700; overflow-wrap: anywhere; }
+.vine__detail__source-time { color: #6f91aa; font-size: 9px; white-space: nowrap; }
+.vine__detail__source-content { display: grid; gap: 6px; }
+.vine__detail__origin-text { margin: 0; color: #b9d3e7; font-size: 10px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vine__detail__origin-text--card { color: #7d9fb8; }
+.vine__detail__origin-media { margin: 0; }
+.vine__detail__origin-img { display: block; width: 100%; max-height: 220px; object-fit: contain; border: 1px solid rgba(159, 216, 245, .16); border-radius: 9px; background: rgba(4, 22, 40, .5); }
+.vine__detail__hint { margin: 0; color: #7d9fb8; font-size: 9.5px; line-height: 1.5; }
+.vine__detail__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(159, 216, 245, .12); }
+.vine__detail__action { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 30px; height: 30px; padding: 0 8px; border: 1px solid rgba(169, 227, 252, .16); border-radius: 9px; background: rgba(130, 201, 231, .07); color: #b9d8eb; font: inherit; font-size: 9px; cursor: pointer; }
+.vine__detail__action svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.vine__detail__action:hover { background: rgba(130, 201, 231, .14); color: #eef9ff; }
+.vine__detail__action--primary { border-color: rgba(var(--cyan), .4); background: rgba(var(--cyan), .14); color: #ffe0a0; }
+.vine__detail__action--danger { border-color: rgba(255, 141, 132, .22); background: rgba(255, 115, 105, .08); color: #ffb1a8; }
+.vine__detail__action:disabled { opacity: .5; cursor: default; }
+.vine__detail__readonly { margin: 11px 0 0; color: #86a8c0; font-size: 10px; }
+.vine__detail__delete { margin-top: 11px; padding: 9px; border: 1px solid rgba(255, 141, 132, .25); border-radius: 10px; background: rgba(255, 115, 105, .07); }
+.vine__detail__delete h3 { margin: 0; color: #ffb1a8; font-size: 11px; }
+.vine__detail__delete p { margin: 5px 0 9px; color: #b9d3e7; font-size: 10px; line-height: 1.6; }
+.vine__detail__delete-actions { display: flex; justify-content: flex-end; gap: 6px; }
+
+/* ── 通用右键菜单 / 撤销提示 ───────────────────────── */
+.vine__menu {
+  position: fixed;
+  z-index: 50;
+  width: 190px;
+  max-height: calc(100% - 12px);
+  padding: 5px;
+  overflow-y: auto;
+  border: 1px solid rgba(169, 227, 252, .22);
+  border-radius: 12px;
+  background: linear-gradient(160deg, rgba(13, 43, 70, .98), rgba(6, 26, 46, .98));
+  box-shadow: 0 22px 44px -18px rgba(0, 0, 0, .8);
+  backdrop-filter: blur(16px);
+  pointer-events: auto;
+}
+.vine__menu__head { position: relative; padding: 3px 25px 7px 7px; margin-bottom: 3px; border-bottom: 1px solid rgba(159, 216, 245, .12); }
+.vine__menu__title { display: block; overflow: hidden; color: #e5f5ff; font-size: 10px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.vine__menu__subtitle { display: block; margin-top: 1px; overflow: hidden; color: #83a6bf; font-size: 8.5px; text-overflow: ellipsis; white-space: nowrap; }
+.vine__menu__close { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #89a9c0; cursor: pointer; }
+.vine__menu__close:hover { background: rgba(125, 203, 234, .1); color: #e9f8ff; }
+.vine__menu__close svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.vine__menu__item { display: flex; align-items: center; gap: 8px; width: 100%; height: 31px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: #b8d4e7; font: inherit; font-size: 10.5px; font-weight: 600; text-align: left; cursor: pointer; }
+.vine__menu__item svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; color: #86aac3; }
+.vine__menu__item:hover { background: rgba(125, 203, 234, .1); color: #e9f8ff; }
+.vine__menu__item--primary { background: rgba(var(--cyan), .1); color: #ffdc8e; }
+.vine__menu__item--primary svg { color: #ffd47a; }
+.vine__menu__item--danger { color: #ffb1a8; }
+.vine__menu__item--danger svg { color: #ffb1a8; }
+.vine__menu__item--danger:hover { background: rgba(255, 115, 105, .1); }
+.vine__menu__separator { height: 1px; margin: 4px 6px; background: rgba(159, 216, 245, .12); }
+.vine__toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 9px 12px;
+  border: 1px solid rgba(169, 227, 252, .2);
+  border-radius: 10px;
+  background: rgba(3, 17, 31, .96);
+  box-shadow: 0 16px 30px -16px rgba(0, 0, 0, .75);
+  color: #e7f6ff;
+  font-size: 10.5px;
+  line-height: 1.5;
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  transition: opacity .18s var(--ease), transform .18s var(--ease);
+  pointer-events: none;
+}
+.vine__toast.is-visible { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.vine__toast button { flex: none; padding: 2px 6px; border: 0; border-radius: 5px; background: rgba(255, 255, 255, .12); color: #ffe099; font: inherit; font-size: 9.5px; font-weight: 700; cursor: pointer; }
+.vine__toast button:hover { background: rgba(255, 255, 255, .2); }
+
+/* ── 完成气泡 ─────────────────────────────────────── */
+.vine__effects { position: fixed; inset: 0; z-index: 40; overflow: hidden; pointer-events: none; }
+.vine__bubble {
+  position: absolute;
+  border: 1px solid rgba(255, 255, 255, .38);
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 30%, rgba(255, 255, 255, .9), rgba(var(--bubble-color, var(--cyan)), .35) 45%, rgba(var(--bubble-color, var(--cyan)), .08) 70%);
+  animation: bubble-rise var(--bubble-duration, 1.6s) ease-out var(--bubble-delay, 0s) forwards;
+}
+@keyframes bubble-rise {
+  to { transform: translate(var(--bubble-dx, 0), var(--bubble-dy, -120px)) scale(.6); opacity: 0; }
+}
+
+@keyframes vine-sway { 0%, 100% { transform: rotate(-.8deg); } 50% { transform: rotate(.8deg); } }
+@keyframes leaf-sway { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(6deg); } }
+@keyframes card-lag { 0%, 100% { rotate: 1.3deg; } 50% { rotate: -1.3deg; } }
+@keyframes card-appear { from { opacity: 0; } to { opacity: 1; } }
+@keyframes tip-halo { 50% { transform: scale(1.35); opacity: .45; } }
+@keyframes vine-ripple { 0% { transform: scale(.4); opacity: .9; } 100% { transform: scale(1.6); opacity: 0; } }
+
+/* ── 分级确认弹层 ─────────────────────────────────── */
+.vine__confirm {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  z-index: 70;
+  width: 248px;
+  padding: 12px;
+  transform: translate(-50%, -50%);
+  border: 1px solid rgba(169, 227, 252, .28);
+  border-radius: 14px;
+  background: linear-gradient(165deg, rgba(13, 43, 70, .98), rgba(5, 24, 43, .97));
+  box-shadow: 0 26px 52px -18px rgba(0, 0, 0, .85), inset 0 1px rgba(255, 255, 255, .05);
+  backdrop-filter: blur(16px) saturate(1.2);
+  pointer-events: auto;
+}
+.vine__confirm__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.vine__confirm__title { margin: 0; color: #eef8ff; font-size: 12px; font-weight: 700; line-height: 1.45; }
+.vine__confirm__close { flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #89a9c0; cursor: pointer; }
+.vine__confirm__close:hover { background: rgba(125, 203, 234, .1); color: #e9f8ff; }
+.vine__confirm__close svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.vine__confirm__text { margin: 7px 0 9px; color: #b9d3e7; font-size: 10px; line-height: 1.6; }
+.vine__confirm__hint { margin: 0 0 6px; color: #ffd078; font-size: 10px; line-height: 1.55; }
+.vine__confirm__input {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid rgba(159, 216, 245, .22);
+  border-radius: 8px;
+  outline: none;
+  background: rgba(4, 22, 40, .7);
+  color: #eef8ff;
+  font: inherit;
+  font-size: 12px;
+}
+.vine__confirm__input:focus { border-color: rgba(140, 226, 252, .72); box-shadow: 0 0 0 2px rgba(92, 205, 242, .16); }
+.vine__confirm__error { margin: 5px 0 0; color: #ffb1a8; font-size: 9.5px; line-height: 1.5; }
+.vine__confirm__check { display: flex; align-items: center; gap: 7px; color: #d8edf7; font-size: 10.5px; line-height: 1.5; cursor: pointer; }
+.vine__confirm__checkbox { flex: none; width: 14px; height: 14px; accent-color: rgb(var(--cyan)); }
+.vine__confirm__actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 11px; }
+.vine__confirm__button { height: 28px; padding: 0 10px; border: 1px solid rgba(169, 227, 252, .18); border-radius: 8px; background: rgba(130, 201, 231, .07); color: #b9d8eb; font: inherit; font-size: 10px; font-weight: 600; cursor: pointer; }
+.vine__confirm__button:hover { background: rgba(130, 201, 231, .14); color: #eef9ff; }
+.vine__confirm__button--primary { border-color: rgba(var(--cyan), .45); background: rgba(var(--cyan), .16); color: #eafaff; }
+.vine__confirm__button:disabled { opacity: .45; cursor: default; }
+
+/* ── 上甩收回 ─────────────────────────────────────── */
+/* 拖动时整藤向上拉伸；松手后回到原位，未达阈值就是一次回弹。 */
+.vine.is-fling-dragging .vine__growth,
+.vine.is-fling-dragging .vine__crown,
+.vine.is-fling-dragging .vine__tip { transition: none; }
+.vine.is-fling-dragging .vine__growth {
+  transform: translateY(calc(var(--fling-lift, 0px) * -.45)) scaleY(calc(1 + var(--fling-lift, 0px) / 320));
+  transform-origin: var(--anchor-x) 0;
+}
+.vine.is-fling-dragging .vine__crown { transform: translateY(calc(var(--fling-lift, 0px) * -.3)); }
+.vine.is-fling-dragging .vine__tip { transform: translateY(calc(var(--fling-lift, 0px) * -1)); }
+.vine.is-flinging .vine__growth { transform-origin: var(--anchor-x) 0; animation: vine-fling-rebound .7s var(--ease); }
+.vine.is-flinging .vine__crown { animation: vine-fling-crown .7s var(--ease); }
+.vine.is-flinging .vine__card {
+  pointer-events: none;
+  animation: card-fling-up .5s var(--ease) var(--fling-delay, 0ms) both;
+}
+@keyframes vine-fling-rebound {
+  0% { transform: translateY(-26px) scaleY(1.08); }
+  55% { transform: translateY(6px) scaleY(.97); }
+  100% { transform: translateY(0) scaleY(1); }
+}
+@keyframes vine-fling-crown {
+  0% { transform: translateY(-18px); }
+  60% { transform: translateY(4px); }
+  100% { transform: translateY(0); }
+}
+@keyframes card-fling-up {
+  to { transform: translateY(-46px) scale(.9); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vine, .leaf img, .vine__card, .vine__tip::before, .vine__ripple, .vine__bubble { animation: none !important; }
+  .vine__growth, .vine__tip, .vine__card, .vine__empty { transition-duration: .01ms !important; transition-delay: 0s !important; }
+  .vine__card.is-falling, .vine__card.is-dismissing, .vine__bubble { opacity: 0; }
+  .vine.is-fling-dragging .vine__growth,
+  .vine.is-fling-dragging .vine__crown,
+  .vine.is-fling-dragging .vine__tip { transform: none !important; }
+  .vine.is-flinging .vine__growth,
+  .vine.is-flinging .vine__crown { animation: none !important; }
+}

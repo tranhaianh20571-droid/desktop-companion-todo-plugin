@@ -49,8 +49,8 @@
 <div class="console">
   <aside class="rail">
     <div class="rail__brand">
-      <span class="rail__avatar"><img src="../assets/whale.png" alt=""></span>
-      <div class="rail__brand-text"><b>小鲸鱼</b><span>待办管理台</span></div>
+      <span class="rail__avatar"><img src="../assets/angler.png" alt=""></span>
+      <div class="rail__brand-text"><b>灯笼鱼</b><span>待办管理台</span></div>
     </div>
 
     <nav class="rail__nav" aria-label="管理导航">
@@ -116,7 +116,7 @@
             </svg>
             <span class="ring__text"><b id="progress-text">—</b><small>完成</small></span>
           </div>
-          <div class="hero-card__art" aria-hidden="true"><img src="../assets/whale-calm.png" alt=""></div>
+          <div class="hero-card__art" aria-hidden="true"><img src="../assets/jellyfish.webp" alt=""></div>
         </article>
 
         <section class="panel health-panel">
@@ -241,6 +241,45 @@
         </section>
         <section class="panel">
           <header class="panel__head">
+            <div><h3>藤蔓入口</h3><p>只保存视图偏好，不会重启采集器</p></div>
+          </header>
+          <div class="pref-list" id="pref-vine"></div>
+        </section>
+        <section class="panel" id="ai-settings-panel">
+          <header class="panel__head">
+            <div><h3>AI 展示总结</h3><p>只影响藤蔓详情，不改变采集器群摘要；默认关闭</p></div>
+            <span class="state-pill" id="ai-state-pill">已关闭</span>
+          </header>
+          <div class="pref-list">
+            <label class="pref-row">
+              <span class="pref-row__main"><b>启用 AI 展示总结</b><small>开启后，打开待办详情时才会请求模型</small></span>
+              <input type="checkbox" class="switch" id="ai-enabled" data-ai-setting>
+            </label>
+          </div>
+          <div class="ai-form">
+            <label class="field"><span>服务商</span><select id="ai-provider"></select></label>
+            <label class="field"><span>超时（秒）</span><input type="number" id="ai-timeout" min="5" max="120" step="1" inputmode="numeric"></label>
+            <label class="field ai-form__wide"><span>模型</span><input type="text" id="ai-model" autocomplete="off" spellcheck="false"></label>
+            <label class="field ai-form__wide"><span>OpenAI 兼容端点</span><input type="url" id="ai-endpoint" autocomplete="off" spellcheck="false" placeholder="https://…/v1/chat/completions"></label>
+          </div>
+          <p class="field-hint">展示总结单次请求最长 20 秒；管理页测试连接可使用上方设置的完整超时时间。</p>
+          <p class="field-hint" id="ai-provider-hint"></p>
+          <div class="ai-key">
+            <label class="field ai-key__input"><span>API Key</span><input type="password" id="ai-api-key" autocomplete="new-password" spellcheck="false" placeholder="留空表示保留已保存密钥"></label>
+            <span class="ai-key__state" id="ai-key-state">未配置密钥</span>
+          </div>
+          <p class="field-hint">密钥使用 Windows DPAPI 加密保存在独立密钥库中，不进入普通 settings.json，并绑定当前端点。</p>
+          <p class="ai-privacy" id="ai-privacy"></p>
+          <div class="ai-actions">
+            <button type="button" class="button button--primary" id="ai-save" disabled>保存 AI 设置</button>
+            <button type="button" class="button button--ghost" id="ai-save-key">保存密钥</button>
+            <button type="button" class="button button--ghost" id="ai-test">测试连接</button>
+            <button type="button" class="button button--ghost" id="ai-migrate" hidden>迁移旧 Key</button>
+          </div>
+          <p class="migration-message" id="ai-message" role="status" aria-live="polite"></p>
+        </section>
+        <section class="panel">
+          <header class="panel__head">
             <div><h3>历史回填</h3><p>首次接入或停用后，重新扫描最近几天的消息</p></div>
           </header>
           <div class="pref-list" id="pref-catchup"></div>
@@ -287,6 +326,8 @@
   </header>
   <div class="modal__body" id="modal-body"></div>
 </div>
-<script src="./management.js"></script>
+<div class="confirm-scrim" id="confirm-scrim" hidden></div>
+<div class="confirm" id="confirm" role="dialog" aria-modal="true" aria-label="确认操作" hidden></div>
+<script type="module" src="./management.js"></script>
 </body>
 </html>

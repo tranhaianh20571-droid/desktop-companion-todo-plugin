@@ -1,9 +1,39 @@
-(() => {
-  'use strict';
+import {
+  createRpc,
+  createBoardStore,
+  activeTasks as listActiveTasks,
+  orderedActive as orderActiveTasks,
+  todoGroups as groupTodos,
+  todoTasks as listTodoTasks,
+  sourceMeta,
+  dueText,
+  toneOf,
+  TONE_LABEL,
+  errorText,
+} from './todo-shared.js';
+import {
+  runTaskAction,
+  editSnapshot,
+  updatePayload,
+  undoUpdatePayload,
+  setPinned,
+  reopenTasks as reopenTaskBatch,
+} from './task-actions.js';
+import {
+  needsConfirm,
+  batchConfirmPlan,
+  confirmedRequests,
+  runConfirmedAction,
+  actionFailure,
+  actionErrorText,
+} from './confirm-flow.js';
+import { createConfirmDialog } from './confirm-dialog.js';
 
+(() => {
   const invoke = (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke)
     || (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke);
   const token = window.__PLUGIN_TOKEN__;
+  const { call } = createRpc({ invoke, token });
   const $ = (id) => document.getElementById(id);
   const icon = (name, className = 'icon') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
   const node = (tag, className = '', text = '') => {
@@ -12,50 +42,30 @@
     if (text !== '') element.textContent = text;
     return element;
   };
-
-  const SOURCE = {
-    chaoxing: { label: '学习通', cls: 'chaoxing' },
-    dingtalk: { label: '钉钉', cls: 'dingtalk' },
-    qq: { label: 'QQ', cls: 'qq' },
-    wechat: { label: '微信', cls: 'wechat' },
-    manual: { label: '我的', cls: 'my' },
-    system: { label: '系统', cls: 'manual' },
-  };
-  const GROUP_LABEL = {
-    candidates: '待确认',
-    today: '今天',
-    week: '本周',
-    later: '以后',
-    pinned: '置顶',
-    done: '已完成',
-  };
+  const SVG_NS = 'http://www.w3.org/2000/svg';
 
   const state = {
-    board: null,
-    tasks: [],
-    order: [],
-    filter: 'active',
     view: 'list',
     selectedId: null,
     composer: null,
     composerDate: '',
-    confirmDeleteId: null,
     busy: false,
-    loading: true,
-    error: '',
-    pointer: null,
+    ringIndex: 0,
+    ringTasks: [],
+    ringPointer: null,
     suppressClick: false,
     toastTimer: 0,
     toastAction: null,
     menuOpen: false,
-    firstBoard: true,
   };
 
   const panel = $('todo-panel');
   const shell = $('popup-shell');
   const listView = $('list-view');
   const detailView = $('detail-view');
-  const cardList = $('card-list');
+  const jellySea = $('jelly-sea');
+  const jellyRing = $('jelly-ring');
+  const jellyCount = $('jelly-count');
   const cardScroll = $('card-scroll');
   const composer = $('composer');
   const ctxMenu = $('ctx-menu');
@@ -63,41 +73,40 @@
   const toastText = $('toast-text');
   const toastAction = $('toast-action');
 
-  const call = async (endpointId, params = {}) => {
-    if (!invoke) throw new Error('插件桥接不可用');
-    return invoke('plugin_rpc', { token, method: 'sidecar.call', params: { endpointId, params } });
-  };
+  /* 完成与删除必须先过分级确认弹层：普通任务勾选，重要任务输入精确短语。 */
+  let pendingConfirm = null;
+  const confirmDialog = createConfirmDialog({
+    dialog: $('todo-confirm'),
+    scrim: $('todo-confirm-scrim'),
+    prefix: 'todo-confirm',
+    icon: (name) => icon(name),
+    isBusy: () => state.busy,
+    onSubmit: ({ input }) => { void runConfirmed(input); },
+    onCancel: () => { pendingConfirm = null; },
+  });
 
-  const taskById = (id) => state.tasks.find((task) => task.id === id) || null;
-  const activeTasks = () => state.tasks.filter((task) => task.status !== 'done');
-  const pendingTasks = () => state.tasks.filter((task) => task.status === 'candidate');
-  const openTasks = () => state.tasks.filter((task) => task.status === 'open');
-  const doneTasks = () => state.tasks.filter((task) => task.status === 'done');
-  const orderedActive = () => {
-    const active = activeTasks();
-    const map = new Map(active.map((task) => [task.id, task]));
-    const result = state.order.map((id) => map.get(id)).filter(Boolean);
-    active.forEach((task) => {
-      if (!state.order.includes(task.id)) result.push(task);
-    });
-    return result;
-  };
-  const listForFilter = () => {
-    if (state.filter === 'done') return doneTasks();
-    if (state.filter === 'pending') return orderedActive().filter((task) => task.status === 'candidate');
-    return orderedActive().filter((task) => task.status === 'open');
-  };
-  const sourceMeta = (task) => {
-    const key = String(task.sourceKey || '').toLowerCase();
-    const fallback = String(task.source || '').split(' · ')[0] || '其他';
-    return { ...(SOURCE[key] || { label: fallback, cls: 'manual' }), key, full: task.source || fallback };
-  };
-  const groupLabel = (task) => GROUP_LABEL[task.group] || (task.manual ? '我的' : '待办');
-  const fmtNow = () => new Date().toISOString();
+  const board = createBoardStore({
+    call,
+    onChange: () => {
+      const list = listTodoTasks(board.tasks, board.order);
+      const front = state.ringTasks[state.ringIndex];
+      const keep = front ? list.findIndex((task) => task.id === front.id) : -1;
+      state.ringIndex = keep >= 0 ? keep : Math.min(state.ringIndex, Math.max(0, list.length - 1));
+      render();
+    },
+    onFirstBoard: () => { cardScroll.scrollTop = 0; },
+  });
+
+  const taskById = (id) => board.tasks.find((task) => task.id === id) || null;
+  const activeTasks = () => listActiveTasks(board.tasks);
+  const orderedActive = () => orderActiveTasks(board.tasks, board.order);
+  const todoGroups = () => groupTodos(board.tasks, board.order);
+  const todoTasks = () => listTodoTasks(board.tasks, board.order);
   const makeRequestId = () => {
     if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
     return `req-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   };
+  const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
   /* ── toast / menu ───────────────────────────────────── */
 
@@ -177,131 +186,76 @@
   };
 
   const openPanelMenu = (x, y) => {
-    const writable = !!(state.board && state.board.writable);
+    const writable = !!(board.board && board.board.writable);
     const items = [];
     if (writable) items.push({ label: '新建待办', icon: 'plus', primary: true, action: () => openComposer('create') });
-    items.push({ label: '刷新待办', icon: 'refresh', action: () => { void load(true); } });
+    items.push({ label: '刷新待办', icon: 'refresh', action: () => { void board.load(true); } });
     items.push({ separator: true });
     items.push({ label: '管理待办（在设置中）', icon: 'sliders', action: () => showToast('管理入口在设置 → 待办管理') });
     openMenu(items, x, y, { title: '待办面板', subtitle: '右键空白处 · 新建' });
   };
 
-  const openCardMenu = (task, x, y) => {
-    const meta = sourceMeta(task);
+  const openJellyMenu = (task, x, y) => {
     const items = [{ label: '打开详情', icon: 'chevron-right', action: () => openDetail(task.id) }];
-    if (state.board && state.board.writable) {
-      if (task.status === 'candidate') {
-        items.push({ label: '确认加入待办', icon: 'check', primary: true, action: () => { void doAction(task, 'confirm'); } });
-      } else if (task.status === 'open') {
-        items.push({ label: '标记完成', icon: 'check', primary: true, action: () => { void doAction(task, 'done'); } });
-      } else if (task.status === 'done') {
-        items.push({ label: '重新打开', icon: 'undo', primary: true, action: () => { void doAction(task, 'reopen'); } });
+    if (board.board && board.board.writable) {
+      items.push({ label: '标记完成', icon: 'check', primary: true, action: () => { void doAction(task, 'done'); } });
+      items.push({ label: task.pinned ? '取消置顶' : '置顶', icon: 'pin', action: () => { void togglePin(task); } });
+      const list = todoTasks();
+      const index = list.findIndex((item) => item.id === task.id);
+      if (list.length > 1) {
+        items.push({ separator: true });
+        if (index > 0) items.push({ label: '往前排', icon: 'chevron-left', action: () => { void moveTask(task, -1); } });
+        if (index < list.length - 1) items.push({ label: '往后排', icon: 'chevron-right', action: () => { void moveTask(task, 1); } });
       }
-      if (task.status !== 'done') {
-        items.push({ label: task.pinned ? '取消置顶' : '置顶', icon: 'pin', action: () => { void togglePin(task); } });
-      }
+      items.push({ separator: true });
       if (task.manual) {
         items.push({ label: '编辑', icon: 'edit', action: () => openComposer('edit', task.id) });
-        items.push({ label: '删除', icon: 'trash', danger: true, action: () => openDeleteConfirm(task.id) });
-      } else if (task.status === 'done') {
-        items.push({ label: '删除', icon: 'trash', danger: true, action: () => openDeleteConfirm(task.id) });
-      } else if (task.status === 'open' || task.status === 'candidate') {
+        items.push({ label: '删除', icon: 'trash', danger: true, action: () => { void doAction(task, 'delete'); } });
+      } else {
         items.push({ label: '忽略', icon: 'close', action: () => { void doAction(task, 'dismiss'); } });
       }
     }
-    openMenu(items, x, y, { title: task.title, subtitle: `${meta.label} · ${groupLabel(task)}` });
+    const subtitle = [task.important ? '重要' : '', sourceMeta(task).label, dueText(task)].filter(Boolean).join(' · ');
+    openMenu(items, x, y, { title: task.title, subtitle });
   };
 
   /* ── data / render ──────────────────────────────────── */
 
-  const applyBoard = (board) => {
-    state.board = board;
-    state.tasks = Array.isArray(board.tasks) ? board.tasks : [];
-    state.order = state.tasks.filter((task) => task.status !== 'done').map((task) => task.id);
-    state.loading = false;
-    state.error = '';
-    render();
-    if (state.firstBoard) {
-      state.firstBoard = false;
-      cardScroll.scrollTop = 0;
-    }
-  };
-
-  const load = async (force = false) => {
-    state.loading = true;
-    state.error = '';
-    render();
-    try {
-      if (force) {
-        try { await call('snapshot.refresh'); } catch (_) { /* 仍读旧快照 */ }
-      }
-      applyBoard(await call('tasks.list'));
-    } catch (error) {
-      state.loading = false;
-      state.error = `读取待办失败：${error instanceof Error ? error.message : error}`;
-      render();
-    }
-  };
-
   /* 弹层常驻时看板会落后：重新可见或获得焦点时静默同步一次。 */
-  const refreshIfIdle = async () => {
-    if (document.visibilityState !== 'visible') return;
-    if (!state.board || state.busy || state.loading || state.composer || state.menuOpen) return;
-    if (state.view === 'detail') return;
-    try {
-      applyBoard(await call('tasks.list'));
-    } catch (_) {
-      /* 保留当前看板，等用户手动刷新 */
-    }
-  };
+  const refreshIfIdle = () => board.refreshIfIdle({
+    visible: document.visibilityState === 'visible',
+    blocked: state.busy || state.composer || state.menuOpen || state.ringPointer || state.view === 'detail' || pendingConfirm,
+  });
 
-  const syncDock = () => {
-    const pending = pendingTasks().length;
-    const active = openTasks().length;
-    const done = doneTasks().length;
-    const total = active + done;
-    const percent = total ? Math.round(done / total * 100) : 0;
-    $('count-active').textContent = `${active} 件已确认待办`;
-    $('count-pending').textContent = `${pending} 件等待确认`;
-    $('count-done').textContent = `${done} 件已完成`;
-    const overdue = openTasks().filter((task) => task.overdue).length;
-    const sub = state.filter === 'pending'
-      ? `${pending} 条待确认`
-      : state.filter === 'done'
-        ? `${done} 条已完成 · ${percent}%`
-        : `${active} 条待办${overdue ? ` · ${overdue} 逾期` : ''}`;
-    const subNode = $('panel-sub');
-    if (subNode) subNode.textContent = sub;
-    const progressText = `还剩 ${active} / ${total} 项`;
-    $('progress-value').textContent = progressText;
-    $('progress-bar').setAttribute('stroke-dasharray', `${percent} 100`);
-    $('progress-bar').style.opacity = percent ? '1' : '0';
-    $('progress-track').setAttribute('aria-valuenow', String(percent));
-    $('progress-track').setAttribute('aria-valuetext', `${progressText}，已完成 ${percent}%`);
-    document.querySelectorAll('#filters .filter').forEach((button) => {
-      const selected = button.dataset.filter === state.filter;
-      button.classList.toggle('is-active', selected);
-      button.setAttribute('aria-pressed', String(selected));
-    });
+  const syncHeader = () => {
+    const sub = $('panel-sub');
+    if (!board.board) {
+      sub.textContent = '';
+      return;
+    }
+    const list = todoTasks();
+    const overdue = list.filter((task) => task.overdue).length;
+    sub.textContent = list.length ? `${list.length} 条待办${overdue ? ` · ${overdue} 逾期` : ''}` : '没有待办';
   };
 
   const setReadOnly = () => {
-    const writable = !!(state.board && state.board.writable) && !state.busy;
+    const writable = !!(board.board && board.board.writable) && !state.busy;
     $('panel-add').disabled = !writable;
-    $('readonly-banner').hidden = !state.board || state.board.writable;
-    $('empty-add').hidden = !writable || state.filter === 'done';
+    $('readonly-banner').hidden = !board.board || board.board.writable;
+    $('empty-add').hidden = !writable;
   };
 
   const render = () => {
-    syncDock();
+    syncHeader();
     setReadOnly();
-    if (!state.board) {
+    confirmDialog.sync();
+    if (!board.board) {
       listView.hidden = false;
       detailView.hidden = true;
-      cardList.textContent = '';
-      $('loading').hidden = !state.loading;
-      $('error').hidden = !state.error;
-      $('error-text').textContent = state.error || '';
+      clearRing();
+      $('loading').hidden = !board.loading;
+      $('error').hidden = !board.error;
+      $('error-text').textContent = board.error || '';
       $('empty').hidden = true;
       composer.hidden = true;
       return;
@@ -321,161 +275,320 @@
   };
 
   const renderList = () => {
-    const tasks = listForFilter();
-    cardList.textContent = '';
-    $('loading').hidden = !state.loading || state.tasks.length > 0;
-    $('error').hidden = !state.error;
-    $('error-text').textContent = state.error || '';
-    const isDone = state.filter === 'done';
-    const canAdd = !!(state.board && state.board.writable) && !state.busy;
-    if (state.loading && !state.tasks.length) {
-      $('empty').hidden = true;
-      $('empty-add').hidden = true;
-      syncComposer();
-      return;
-    }
-    if (state.error && !state.tasks.length) {
+    const tasks = todoTasks();
+    state.ringTasks = tasks;
+    $('loading').hidden = !board.loading || board.tasks.length > 0;
+    $('error').hidden = !board.error;
+    $('error-text').textContent = board.error || '';
+    const canAdd = !!(board.board && board.board.writable) && !state.busy;
+    if ((board.loading || board.error) && !board.tasks.length) {
+      clearRing();
       $('empty').hidden = true;
       $('empty-add').hidden = true;
       syncComposer();
       return;
     }
     if (!tasks.length) {
-      $('empty').hidden = false;
-      $('empty-add').hidden = !canAdd || isDone;
-      if (isDone) {
-        $('empty-title').textContent = '还没有完成的事';
-        $('empty-copy').textContent = '完成一件事，就少一份惦记。';
-      } else if (state.filter === 'pending') {
-        $('empty-title').textContent = '没有待确认的事';
-        $('empty-copy').textContent = '群消息整理好后，需要确认的会出现在这里。';
-      } else if (state.filter === 'active' && activeTasks().some((task) => task.status === 'candidate')) {
-        $('empty-title').textContent = '待办里没有已确认的事';
-        $('empty-copy').textContent = '待确认的消息在「待确认」里，确认后会进入这里。';
-      } else if (state.board && !state.board.writable) {
+      clearRing();
+      $('empty').hidden = !!state.composer;
+      $('empty-add').hidden = !canAdd;
+      if (board.board && !board.board.writable) {
         $('empty-title').textContent = '当前是只读快照';
         $('empty-copy').textContent = '迁移完成后才能新建和排序待办。';
       } else {
-        $('empty-title').textContent = '这一列很安静';
+        $('empty-title').textContent = '这片海很安静';
         $('empty-copy').textContent = '右键空白处，新建一条自己的待办。';
       }
     } else {
       $('empty').hidden = true;
-      tasks.forEach((task) => cardList.append(renderCard(task)));
+      renderRing();
     }
     syncComposer();
   };
 
-  /* ── cards ─────────────────────────────────────────── */
+  /* ── 水母轮 ─────────────────────────────────────────── */
 
-  const renderCard = (task) => {
+  // 环上的落点：正前一只最清楚，左右两只侧身半隐，后方一只只剩剪影。
+  const POSES = {
+    front: { x: 0, y: 54, z: 0, turn: 0, scale: 1, opacity: 1 },
+    right: { x: 80, y: -10, z: -90, turn: 24, scale: .68, opacity: .82 },
+    left: { x: -80, y: -10, z: -90, turn: -24, scale: .68, opacity: .82 },
+    back: { x: 0, y: -94, z: -170, turn: 0, scale: .54, opacity: .5 },
+    hidden: { x: 0, y: -104, z: -230, turn: 0, scale: .4, opacity: 0 },
+  };
+  const poseOf = (offset, count) => {
+    const index = ((offset % count) + count) % count;
+    if (index === 0) return 'front';
+    if (count === 2) return 'back';
+    if (index === 1) return 'right';
+    if (index === count - 1) return 'left';
+    if (index === 2 && count >= 4) return 'back';
+    return 'hidden';
+  };
+  const mixPose = (from, to, amount) => {
+    const pose = {};
+    Object.keys(from).forEach((key) => { pose[key] = from[key] + (to[key] - from[key]) * amount; });
+    return pose;
+  };
+  const placeJelly = (element, pose) => {
+    element.style.transform = `translate(-50%, -50%) translate3d(${pose.x.toFixed(1)}px, ${pose.y.toFixed(1)}px, ${pose.z.toFixed(1)}px) rotateY(${pose.turn.toFixed(1)}deg) scale(${pose.scale.toFixed(3)})`;
+    element.style.opacity = pose.opacity.toFixed(3);
+    // 文字只在游到正前方附近时才变实，转动途中两只水母的字不会叠在一起。
+    element.style.setProperty('--focus', Math.max(0, Math.min(1, 1 + pose.z / 50)).toFixed(2));
+  };
+
+    const toneOf = (task) => (task.overdue ? 'overdue' : task.urgent ? 'urgent' : task.pinned ? 'pinned' : 'calm');
+  // 触手：[类型, 起点 x, 长度比例]。口腕粗而淡，细触手长而亮。
+  const TENTACLES = [
+    ['thin', 20, .72], ['thin', 38, .92], ['arm', 64, .9], ['arm', 78, 1],
+    ['arm', 92, .84], ['thin', 118, .96], ['thin', 136, .76],
+  ];
+  const TENTACLE_PATH = {
+    thin: 'M0 0 C 5 12 -5 24 0 36 S 5 58 0 70',
+    arm: 'M0 0 C 7 10 -7 22 0 32 S 8 52 0 64',
+  };
+
+  const ringElements = new Map();
+  const jellySignature = (task) => [
+    task.title, task.deadline, task.overdue, task.urgent, task.pinned, task.important,
+    !!(board.board && board.board.writable),
+  ].join('|');
+
+  const buildTentacles = () => {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'jelly__tentacles');
+    svg.setAttribute('viewBox', '0 0 156 96');
+    svg.setAttribute('aria-hidden', 'true');
+    TENTACLES.forEach(([kind, x, length]) => {
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('class', `jelly__tentacle jelly__tentacle--${kind}`);
+      path.setAttribute('d', TENTACLE_PATH[kind]);
+      path.setAttribute('transform', `translate(${x} 0) scale(1 ${length})`);
+      svg.append(path);
+    });
+    return svg;
+  };
+
+  const buildJelly = (task, signature) => {
+    const id = task.id;
     const meta = sourceMeta(task);
-    const classes = ['task-card'];
-    if (task.status === 'candidate') classes.push('task-card--candidate');
-    if (task.status === 'done') classes.push('task-card--done');
-    if (task.overdue && task.status !== 'done') classes.push('task-card--overdue');
-    if (task.manual) classes.push('task-card--my');
-    const card = node('article', classes.join(' '));
-    card.dataset.id = String(task.id);
-    card.tabIndex = 0;
-    card.setAttribute('role', 'listitem');
-    card.setAttribute('aria-label', `打开详情：${task.title}`);
+    const tone = toneOf(task);
+    const due = dueText(task);
+    const jelly = node('article', `jelly jelly--${tone}`);
+    jelly.dataset.taskId = String(id);
+    jelly.dataset.signature = signature;
+    jelly.style.setProperty('--phase', `-${((Math.abs(Number(id)) * 1.37) % 5.6).toFixed(2)}s`);
+    jelly.setAttribute('role', 'listitem');
+    jelly.setAttribute('aria-label', [TONE_LABEL[tone], task.important ? '重要' : '', task.title, meta.label, due].filter(Boolean).join('，'));
 
-    const top = node('div', 'task-card__top');
-    top.append(node('h3', 'task-card__title', task.title));
-    if (task.status !== 'done') {
-      const priority = task.overdue ? ['逾期', 'overdue']
-        : task.urgent ? ['紧急', 'urgent']
-        : task.status === 'candidate' ? ['待确认', 'candidate']
-        : task.pinned ? ['置顶', 'pinned'] : null;
-      if (priority) top.append(node('span', `card-status card-status--${priority[1]}`, priority[0]));
-    }
-    card.append(top);
-
-    const metaRow = node('div', 'task-card__meta');
-    const source = node('span', 'task-card__source', meta.label);
+    const body = node('div', 'jelly__body');
+    body.append(buildTentacles());
+    const bell = node('div', 'jelly__bell');
+    const line = node('p', 'jelly__meta');
+    if (TONE_LABEL[tone]) line.append(node('span', 'jelly__tone', TONE_LABEL[tone]));
+    if (task.important) line.append(node('span', 'jelly__important', '重要'));
+    const source = node('span', 'jelly__source', meta.label);
     source.dataset.source = meta.cls;
     source.title = meta.full;
-    metaRow.append(source);
-    if (task.deadline) metaRow.append(node('span', 'task-card__due', String(task.deadline).replace(/\s*截止$/, '')));
-    if (Number(task.media) > 0) {
-      const media = node('span', 'task-card__attachment');
-      media.innerHTML = icon('image');
-      media.title = `${task.media} 张图片`;
-      media.setAttribute('role', 'img');
-      media.setAttribute('aria-label', media.title);
-      metaRow.append(media);
-    }
-    const foot = node('div', 'task-card__foot');
-    foot.append(metaRow);
-    const actions = node('div', 'task-card__actions');
-    if (state.board && state.board.writable && task.status !== 'done') {
-      const label = task.status === 'candidate' ? '确认' : '完成';
-      const quick = node('button', 'card-action');
-      quick.type = 'button';
-      quick.innerHTML = icon('check');
-      quick.title = label;
-      quick.setAttribute('aria-label', `${label}：${task.title}`);
-      quick.disabled = state.busy;
-      quick.addEventListener('click', (event) => {
-        event.stopPropagation();
-        void doAction(task, task.status === 'candidate' ? 'confirm' : 'done');
-      });
-      actions.append(quick);
-    } else if (state.board && state.board.writable && task.status === 'done') {
-      const reopen = node('button', 'card-action');
-      reopen.type = 'button';
-      reopen.innerHTML = icon('undo');
-      reopen.title = '重新打开';
-      reopen.setAttribute('aria-label', `重新打开：${task.title}`);
-      reopen.disabled = state.busy;
-      reopen.addEventListener('click', (event) => {
-        event.stopPropagation();
-        void doAction(task, 'reopen');
-      });
-      actions.append(reopen);
-    }
-    foot.append(actions);
-    card.append(foot);
+    line.append(source);
+    if (due) line.append(node('span', 'jelly__due', due));
+    const nudge = node('span', 'jelly__nudge');
+    nudge.setAttribute('aria-hidden', 'true');
+    nudge.append(node('i'), node('i'));
+    bell.append(line, node('h3', 'jelly__title', task.title), nudge);
+    body.append(bell);
 
-    card.addEventListener('click', () => {
-      if (state.suppressClick) return;
-      openDetail(task.id);
+    if (board.board && board.board.writable) {
+      const done = node('button', 'jelly__done');
+      done.type = 'button';
+      done.innerHTML = icon('check');
+      done.title = '完成';
+      done.setAttribute('aria-label', `完成：${task.title}`);
+      done.addEventListener('pointerdown', (event) => event.stopPropagation());
+      done.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const current = taskById(id);
+        if (current && !state.suppressClick) void doAction(current, 'done');
+      });
+      body.append(done);
+    }
+    jelly.append(body);
+
+    jelly.addEventListener('click', () => {
+      if (state.suppressClick || !jelly.classList.contains('is-front')) return;
+      openDetail(id);
     });
-    card.addEventListener('keydown', (event) => {
-      if (event.target === card && (event.key === 'Enter' || event.key === ' ')) {
+    jelly.addEventListener('keydown', (event) => {
+      if (event.target !== jelly) return;
+      if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
-        openDetail(task.id);
+        openDetail(id);
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        rotateRing(event.key === 'ArrowRight' ? 1 : -1);
       }
     });
-    card.addEventListener('contextmenu', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      openCardMenu(task, event.clientX, event.clientY);
+    jelly.addEventListener('pointerdown', (event) => startRingDrag(event, jelly));
+    return jelly;
+  };
+
+  const clearRing = () => {
+    ringElements.clear();
+    jellyRing.textContent = '';
+    jellySea.hidden = true;
+  };
+
+  const syncRing = () => {
+    const count = state.ringTasks.length;
+    if (!count) return;
+    const pointer = state.ringPointer;
+    const progress = pointer && pointer.dragging ? pointer.progress : 0;
+    const step = progress < 0 ? 1 : -1;
+    const amount = Math.min(1, Math.abs(progress));
+    ringElements.forEach((jelly) => {
+      const offset = Number(jelly.dataset.offset);
+      const name = poseOf(offset, count);
+      let pose = POSES[name];
+      if (amount && count > 1) pose = mixPose(pose, POSES[poseOf(offset - step, count)], amount);
+      else if (amount) pose = { ...pose, x: progress * 36, turn: progress * 12 };
+      placeJelly(jelly, pose);
+      const front = name === 'front';
+      jelly.classList.toggle('is-front', front);
+      jelly.dataset.pose = name;
+      jelly.tabIndex = front ? 0 : -1;
+      jelly.inert = !front;
+      if (front) jelly.removeAttribute('aria-hidden');
+      else jelly.setAttribute('aria-hidden', 'true');
+      const done = jelly.querySelector('.jelly__done');
+      if (done) done.disabled = state.busy;
     });
-    if (state.board && state.board.writable && state.filter !== 'done' && !state.busy && !state.composer) {
-      card.addEventListener('pointerdown', (event) => {
-        if (state.busy) return;
-        if (event.button !== 0) return;
-        if (event.target.closest('button, input, textarea')) return;
-        const rect = card.getBoundingClientRect();
-        state.pointer = {
-          id: task.id,
-          card,
-          pointerId: event.pointerId,
-          startX: event.clientX,
-          startY: event.clientY,
-          offsetX: event.clientX - rect.left,
-          offsetY: event.clientY - rect.top,
-          dragging: false,
-          ghost: null,
-          slot: null,
-        };
-        try { card.setPointerCapture(event.pointerId); } catch (_) { /* 兼容 */ }
-        closeMenu();
-      });
+    jellyRing.classList.toggle('has-many', count > 1);
+    jellyCount.hidden = count < 2;
+    jellyCount.textContent = `${state.ringIndex + 1} / ${count}`;
+  };
+
+  const renderRing = () => {
+    const tasks = state.ringTasks;
+    const count = tasks.length;
+    if (!count || state.composer) {
+      clearRing();
+      return;
     }
-    return card;
+    const firstShow = jellySea.hidden;
+    jellySea.hidden = false;
+    state.ringIndex = ((state.ringIndex % count) + count) % count;
+    // 只放环上可见的 4 只，加上两侧各一只候场的（透明），拖动时才有东西转进来。
+    const wanted = new Map();
+    [0, 1, -1, 2, -2, 3].forEach((offset) => {
+      const index = ((state.ringIndex + offset) % count + count) % count;
+      if (!wanted.has(tasks[index].id)) wanted.set(tasks[index].id, { task: tasks[index], offset: index - state.ringIndex });
+    });
+    ringElements.forEach((jelly, id) => {
+      if (wanted.has(id)) return;
+      jelly.remove();
+      ringElements.delete(id);
+    });
+    wanted.forEach(({ task, offset }, id) => {
+      let jelly = ringElements.get(id);
+      const signature = jellySignature(task);
+      if (!jelly || jelly.dataset.signature !== signature) {
+        const next = buildJelly(task, signature);
+        if (jelly) {
+          next.style.transform = jelly.style.transform;
+          next.style.opacity = jelly.style.opacity;
+          jelly.replaceWith(next);
+        } else {
+          placeJelly(next, POSES.hidden);
+          jellyRing.append(next);
+        }
+        jelly = next;
+        ringElements.set(id, jelly);
+      }
+      jelly.dataset.offset = String(offset);
+    });
+    if (firstShow) jellyRing.classList.add('no-motion');
+    void jellyRing.offsetWidth;
+    syncRing();
+    if (firstShow) requestAnimationFrame(() => jellyRing.classList.remove('no-motion'));
+  };
+
+  const rotateRing = (step) => {
+    const count = state.ringTasks.length;
+    if (count < 2 || state.ringPointer) return;
+    const hadFocus = jellyRing.contains(document.activeElement);
+    state.ringIndex = ((state.ringIndex + step) % count + count) % count;
+    renderRing();
+    if (hadFocus) {
+      const front = jellyRing.querySelector('.jelly.is-front');
+      if (front) front.focus({ preventScroll: true });
+    }
+  };
+
+  const startRingDrag = (event, jelly) => {
+    if (event.button !== 0 || state.composer || !jelly.classList.contains('is-front')) return;
+    if (event.target.closest('button')) return;
+    closeMenu();
+    state.ringPointer = {
+      pointerId: event.pointerId,
+      jelly,
+      startX: event.clientX,
+      startY: event.clientY,
+      lastX: event.clientX,
+      lastAt: performance.now(),
+      velocity: 0,
+      progress: 0,
+      dragging: false,
+    };
+    try { jelly.setPointerCapture(event.pointerId); } catch (_) { /* 兼容 */ }
+  };
+
+  const finishRingDrag = (pointer, settle) => {
+    state.ringPointer = null;
+    try { pointer.jelly.releasePointerCapture(pointer.pointerId); } catch (_) { /* 兼容 */ }
+    if (!pointer.dragging) return;
+    jellyRing.classList.remove('is-dragging');
+    panel.classList.remove('is-ring-dragging');
+    if (settle && state.ringTasks.length > 1) {
+      const projected = pointer.progress + Math.max(-.4, Math.min(.4, pointer.velocity * .2));
+      if (Math.abs(projected) > .3) state.ringIndex += projected < 0 ? 1 : -1;
+    }
+    renderRing();
+    setTimeout(() => { state.suppressClick = false; }, 60);
+  };
+
+  const onRingPointerMove = (event) => {
+    const pointer = state.ringPointer;
+    if (!pointer || event.pointerId !== pointer.pointerId) return;
+    const dx = event.clientX - pointer.startX;
+    const dy = event.clientY - pointer.startY;
+    if (!pointer.dragging) {
+      if (Math.abs(dx) < 6 || Math.abs(dx) < Math.abs(dy)) return;
+      pointer.dragging = true;
+      state.suppressClick = true;
+      jellyRing.classList.add('is-dragging');
+      panel.classList.add('is-ring-dragging');
+    }
+    event.preventDefault();
+    const limit = state.ringTasks.length > 1 ? 1 : .22;
+    pointer.progress = Math.max(-limit, Math.min(limit, dx / 110));
+    const now = performance.now();
+    if (now > pointer.lastAt) pointer.velocity = (event.clientX - pointer.lastX) / (now - pointer.lastAt);
+    pointer.lastX = event.clientX;
+    pointer.lastAt = now;
+    syncRing();
+  };
+
+  const onRingPointerUp = (event) => {
+    const pointer = state.ringPointer;
+    if (!pointer || event.pointerId !== pointer.pointerId) return;
+    if (pointer.dragging) event.preventDefault();
+    finishRingDrag(pointer, true);
+  };
+
+  const onRingPointerCancel = (event) => {
+    const pointer = state.ringPointer;
+    if (!pointer || event.pointerId !== pointer.pointerId) return;
+    finishRingDrag(pointer, false);
   };
 
   /* ── detail ────────────────────────────────────────── */
@@ -485,7 +598,6 @@
   const openDetail = (id) => {
     if (state.busy) return;
     state.composer = null;
-    state.confirmDeleteId = null;
     state.view = 'detail';
     state.selectedId = id;
     detailOpenedAt = performance.now();
@@ -496,18 +608,9 @@
     }, 30);
   };
 
-  const openDeleteConfirm = (id) => {
-    state.composer = null;
-    state.confirmDeleteId = id;
-    state.view = 'detail';
-    state.selectedId = id;
-    render();
-  };
-
   const closeDetail = () => {
     state.view = 'list';
     state.selectedId = null;
-    state.confirmDeleteId = null;
     render();
   };
 
@@ -554,7 +657,7 @@
       result = await call('tasks.origin', { taskId: String(task.id) });
     } catch (error) {
       body.textContent = '';
-      body.append(originHint(`原文读取失败：${error instanceof Error ? error.message : error}`));
+      body.append(originHint(`原文读取失败：${errorText(error)}`));
       return;
     }
     const blocks = Array.isArray(result.blocks) ? result.blocks : [];
@@ -601,10 +704,10 @@
     detailView.append(title);
 
     const flags = node('div', 'detail-flags');
-    if (task.status === 'candidate') flags.append(node('span', 'card-status card-status--candidate', '待确认'));
     if (task.status !== 'done' && task.overdue) flags.append(node('span', 'card-status card-status--overdue', '逾期'));
     else if (task.status !== 'done' && task.urgent) flags.append(node('span', 'card-status card-status--urgent', '紧急'));
     if (task.pinned) flags.append(node('span', 'card-status card-status--pinned', '置顶'));
+    if (task.important) flags.append(node('span', 'card-status card-status--important', '重要'));
     if (flags.childNodes.length) detailView.append(flags);
 
     const info = node('section', 'detail-info');
@@ -622,7 +725,7 @@
       item.append(node('b', 'fact__label', label), node('span', 'fact__value', value));
       facts.append(item);
     };
-    if (task.deadline) addFact('截止', String(task.deadline).replace(/\s*截止$/, ''), 'clock');
+    if (task.deadline) addFact('截止', dueText(task), 'clock');
     if (Number(task.media) > 0) addFact('图片', `${task.media} 张`, 'image');
     if (facts.childNodes.length) info.append(facts);
     detailView.append(info);
@@ -655,25 +758,7 @@
       detailView.append(section);
     }
 
-    if (state.confirmDeleteId === task.id) {
-      const warning = node('section', 'detail-block detail-block--danger');
-      warning.append(node('h4', '', '删除这条待办？'));
-      warning.append(node('p', '', '删除后无法恢复，也不会删除群聊里的原消息。'));
-      const actions = node('div', 'detail-actions');
-      const cancel = node('button', 'btn btn--ghost', '取消');
-      cancel.type = 'button';
-      cancel.addEventListener('click', () => { state.confirmDeleteId = null; render(); });
-      const confirm = node('button', 'btn btn--danger', '确认删除');
-      confirm.type = 'button';
-      confirm.disabled = state.busy;
-      confirm.addEventListener('click', () => { void doAction(task, 'delete'); });
-      actions.append(cancel, confirm);
-      warning.append(actions);
-      detailView.append(warning);
-      return;
-    }
-
-    if (!state.board || !state.board.writable) {
+    if (!board.board || !board.board.writable) {
       detailView.append(node('p', 'detail__note', '当前是只读快照，操作不可用。'));
       return;
     }
@@ -689,18 +774,15 @@
       button.addEventListener('click', handler);
       actions.append(button);
     };
-    if (task.status === 'candidate') {
-      add('忽略', 'ghost', 'ban', () => { void doAction(task, 'dismiss'); });
-      add('确认加入待办', 'primary', 'check', () => { void doAction(task, 'confirm'); });
-    } else if (task.status === 'open') {
+    if (task.status === 'done') {
+      add('重新打开', 'primary', 'undo', () => { void doAction(task, 'reopen'); });
+    } else {
       add('忽略', 'ghost', 'ban', () => { void doAction(task, 'dismiss'); });
       add('标记完成', 'primary', 'check', () => { void doAction(task, 'done'); });
-    } else if (task.status === 'done') {
-      add('重新打开', 'primary', 'undo', () => { void doAction(task, 'reopen'); });
     }
     if (task.manual) {
       add('编辑', 'ghost', 'edit', () => openComposer('edit', task.id));
-      add('删除', 'danger', 'trash', () => openDeleteConfirm(task.id));
+      add('删除', 'danger', 'trash', () => { void doAction(task, 'delete'); });
     }
     if (actions.childNodes.length) detailView.append(actions);
     detailView.scrollTop = 0;
@@ -736,13 +818,11 @@
   };
 
   const openComposer = (mode, id = null) => {
-    if (!state.board || !state.board.writable || state.busy) return;
+    if (!board.board || !board.board.writable || state.busy) return;
     const task = id !== null ? taskById(id) : null;
     if (mode === 'edit' && (!task || !task.manual)) return;
-    state.filter = 'active';
     state.view = 'list';
     state.selectedId = null;
-    state.confirmDeleteId = null;
     state.composerDate = todayKey();
     state.composer = { mode, id, requestId: makeRequestId() };
     render();
@@ -757,7 +837,7 @@
   };
 
   const submitComposer = async () => {
-    if (!state.composer || state.busy || !state.board || !state.board.writable) return;
+    if (!state.composer || state.busy || !board.board || !board.board.writable) return;
     const title = $('composer-title').value.trim();
     if (!title) {
       composer.classList.add('is-invalid');
@@ -772,248 +852,208 @@
     $('composer-submit').disabled = true;
     try {
       if (editing) {
-        const previous = { summary: editing.title, deadline: editing.deadlineRaw, note: editing.action || '' };
-        const result = await call('tasks.update', {
-          taskId: editing.id,
-          summary: title,
+        const previous = editSnapshot(editing);
+        const result = await call('tasks.update', updatePayload(editing.id, {
+          title,
           deadline,
           note,
-        });
+        }));
         state.busy = false;
         state.composer = null;
-        applyBoard(result.board);
+        board.applyBoard(result.board);
         showToast('已更新待办', '撤销', () => { void undoUpdate(editing.id, previous); });
       } else {
         const requestId = state.composer.requestId;
         const result = await call('tasks.create', { summary: title, deadline, note, requestId });
         state.busy = false;
         state.composer = null;
-        applyBoard(result.board);
+        board.applyBoard(result.board);
         const created = taskById(result.taskId);
         showToast(`已添加「${title}」`, created ? '撤销' : '', created ? () => { void doAction(created, 'delete'); } : null);
       }
     } catch (error) {
       state.busy = false;
       $('composer-submit').disabled = !$('composer-title').value.trim();
-      showToast(`保存失败：${error instanceof Error ? error.message : error}`);
+      showToast(`保存失败：${errorText(error)}`);
     }
   };
 
   const undoUpdate = async (taskId, previous) => {
-    if (state.busy || !state.board || !state.board.writable) return;
+    if (state.busy || !board.board || !board.board.writable) return;
     state.busy = true;
     try {
-      const result = await call('tasks.update', {
-        taskId,
-        summary: previous.summary,
-        deadline: previous.deadline || '',
-        note: previous.note || '',
-      });
+    const result = await call('tasks.update', undoUpdatePayload(taskId, previous));
       state.busy = false;
-      applyBoard(result.board);
+      board.applyBoard(result.board);
       showToast('已恢复修改前的内容');
     } catch (error) {
       state.busy = false;
-      showToast(`撤销失败：${error instanceof Error ? error.message : error}`);
+      showToast(`撤销失败：${errorText(error)}`);
     }
   };
 
   /* ── actions ───────────────────────────────────────── */
 
-  const doAction = async (task, action) => {
-    if (state.busy || !state.board || !state.board.writable) return;
+  const ACTION_TOAST = { reopen: '已放回待办', confirm: '已加入待办', dismiss: '已忽略', delete: '已删除' };
+
+  /** 打开分级确认：整批里有重要任务时要求精确短语，否则勾选即可。 */
+  const openConfirm = (task, action) => {
+    if (state.busy || !board.board || !board.board.writable) return false;
+    const current = taskById(task.id);
+    if (!current) return false;
+    closeMenu();
+    const { plan } = batchConfirmPlan({ tasks: board.tasks, order: board.order, task: current, action });
+    const opened = confirmDialog.open(plan);
+    pendingConfirm = opened ? { taskId: current.id, action } : null;
+    return opened;
+  };
+
+  /** 弹层里点了确认：提交瞬间再按最新看板预检一次整批，不通过就一个请求都不发。 */
+  const runConfirmed = async (input) => {
+    const pending = pendingConfirm;
+    pendingConfirm = null;
+    if (!pending) return;
+    const task = taskById(pending.taskId);
+    if (!task) return;
+    await doAction(task, pending.action, input);
+  };
+
+  const doAction = async (task, action, input = null) => {
+    if (state.busy || !board.board || !board.board.writable) return;
+    const current = taskById(task.id) || task;
+    const confirmed = needsConfirm(action);
+    // 完成与删除没有确认输入就不执行：所有入口都只能先弹确认弹层。
+    const prepared = confirmed
+      ? confirmedRequests({ tasks: board.tasks, order: board.order, task: current, action, input: input || {} })
+      : null;
+    if (confirmed && (!prepared.ready || !prepared.requests.length)) {
+      openConfirm(current, action);
+      return;
+    }
+    const leaves = action === 'done' || action === 'dismiss';
+    const jelly = leaves && state.view === 'list' ? ringElements.get(current.id) : null;
     state.busy = true;
-    state.confirmDeleteId = null;
+    if (jelly) jelly.classList.add('is-leaving');
+    syncRing();
     try {
-      const result = await call('tasks.action', { id: String(task.id), action });
+      const swimAway = jelly ? wait(460) : null;
+      let result = null;
+      let batch = prepared ? prepared.batch : [];
+      if (confirmed) {
+        const outcome = await runConfirmedAction({
+          call,
+          tasks: board.tasks,
+          order: board.order,
+          task: current,
+          action,
+          input,
+        });
+        if (!outcome.sent) {
+          // 提交瞬间批次里多了重要任务：撤销动画并重新确认，不发任何请求。
+          state.busy = false;
+          if (jelly) jelly.classList.remove('is-leaving');
+          syncRing();
+          openConfirm(current, action);
+          return;
+        }
+        batch = outcome.batch;
+        result = outcome.result;
+      } else {
+        // 同一件事的重复消息一起处理，免得完成一只又冒出一只一样的。
+        const outcome = await runTaskAction({
+          call,
+          tasks: board.tasks,
+          order: board.order,
+          task: current,
+          action,
+        });
+        batch = outcome.batch;
+        result = outcome.result;
+      }
+      const failure = actionFailure(result);
+      if (failure) throw failure;
+      if (swimAway) await swimAway;
       state.busy = false;
-      if (result && result.board) applyBoard(result.board);
-      else await load(false);
+      if (leaves) {
+        state.view = 'list';
+        state.selectedId = null;
+      }
+      if (result && result.board) board.applyBoard(result.board);
+      else await board.load(false);
       if (action === 'done') {
-        const current = taskById(task.id);
-        showToast('已完成', current ? '撤销' : '', current ? () => { void doAction(current, 'reopen'); } : null);
-      } else if (action === 'reopen') {
-        showToast('已重新打开');
-      } else if (action === 'confirm') {
-        showToast('已加入待办');
-      } else if (action === 'dismiss') {
-        showToast('已忽略');
-      } else if (action === 'delete') {
-        showToast('已删除');
+        const ids = batch.map((item) => item.id).filter((id) => taskById(id));
+        showToast('已完成', ids.length ? '撤销' : '', ids.length ? () => { void reopenTasks(ids); } : null);
+      } else if (ACTION_TOAST[action]) {
+        showToast(ACTION_TOAST[action]);
       }
     } catch (error) {
       state.busy = false;
-      showToast(`操作失败：${error instanceof Error ? error.message : error}`);
-      try { await load(false); } catch (_) { /* 保留旧列表 */ }
+      if (jelly) jelly.classList.remove('is-leaving');
+      showToast(`操作失败：${actionErrorText(error, { action })}`);
+      try { await board.load(false); } catch (_) { /* 保留旧列表 */ }
+    }
+  };
+
+  const reopenTasks = async (ids) => {
+    if (state.busy || !board.board || !board.board.writable) return;
+    state.busy = true;
+    try {
+      const result = await reopenTaskBatch({ call, ids });
+      state.busy = false;
+      if (result && result.board) board.applyBoard(result.board);
+      else await board.load(false);
+      showToast(ACTION_TOAST.reopen);
+    } catch (error) {
+      state.busy = false;
+      showToast(`撤销失败：${errorText(error)}`);
+      try { await board.load(false); } catch (_) { /* 保留旧列表 */ }
     }
   };
 
   const togglePin = async (task) => {
-    if (state.busy || !state.board || !state.board.writable) return;
+    if (state.busy || !board.board || !board.board.writable) return;
     state.busy = true;
     try {
-      const result = await call('tasks.pin', { taskId: task.id, pinned: !task.pinned });
+      const result = await setPinned({ call, task, pinned: !task.pinned });
       state.busy = false;
-      applyBoard(result.board);
+      board.applyBoard(result.board);
       const current = taskById(task.id);
       showToast(current && current.pinned ? '已置顶' : '已取消置顶', current ? '撤销' : '', current ? () => { void togglePin(current); } : null);
     } catch (error) {
       state.busy = false;
-      showToast(`置顶失败：${error instanceof Error ? error.message : error}`);
+      showToast(`置顶失败：${errorText(error)}`);
     }
   };
 
   const persistOrder = async (previousOrder) => {
     state.busy = true;
     try {
-      const result = await call('tasks.reorder', { taskIds: state.order });
+      const result = await call('tasks.reorder', { taskIds: board.order });
       state.busy = false;
-      if (result && result.board) applyBoard(result.board);
+      if (result && result.board) board.applyBoard(result.board);
     } catch (error) {
       state.busy = false;
-      state.order = previousOrder;
+      board.setOrder(previousOrder);
       render();
-      showToast(`顺序没保存上：${error instanceof Error ? error.message : error}`);
+      showToast(`顺序没保存上：${errorText(error)}`);
     }
   };
 
-  /* ── drag: live reflow ─────────────────────────────── */
-
-  const visibleCards = () => [...cardList.querySelectorAll('.task-card')]
-    .filter((card) => !card.classList.contains('is-dragging'));
-
-  const animateShift = (beforeTops) => {
-    beforeTops.forEach((top, element) => {
-      if (!element.isConnected) return;
-      const next = element.getBoundingClientRect().top;
-      const delta = top - next;
-      if (Math.abs(delta) < .5) return;
-      element.getAnimations().forEach((animation) => animation.cancel());
-      element.animate(
-        [{ transform: `translateY(${delta}px)` }, { transform: 'translateY(0)' }],
-        { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)' },
-      );
-    });
-  };
-
-  const startPointerDrag = (pointer) => {
-    pointer.dragging = true;
-    state.suppressClick = true;
-    const rect = pointer.card.getBoundingClientRect();
-    const others = visibleCards().filter((card) => card !== pointer.card);
-    const beforeTops = new Map(others.map((card) => [card, card.getBoundingClientRect().top]));
-    const slot = node('div', 'drag-slot');
-    slot.style.height = `${rect.height}px`;
-    pointer.slot = slot;
-
-    const ghost = pointer.card.cloneNode(true);
-    ghost.classList.add('drag-ghost');
-    ghost.classList.remove('is-dragging');
-    ghost.removeAttribute('tabindex');
-    ghost.style.width = `${rect.width}px`;
-    ghost.style.height = `${rect.height}px`;
-    ghost.style.left = `${rect.left}px`;
-    ghost.style.top = `${rect.top}px`;
-    document.body.append(ghost);
-    pointer.ghost = ghost;
-
-    pointer.card.classList.add('is-dragging');
-    requestAnimationFrame(() => animateShift(beforeTops));
-  };
-
-  const placeSlotBefore = (pointer, target) => {
-    if (!pointer.slot) return;
-    const cards = visibleCards();
-    const beforeTops = new Map(cards.map((card) => [card, card.getBoundingClientRect().top]));
-    if (target) target.before(pointer.slot);
-    else cardList.append(pointer.slot);
-    requestAnimationFrame(() => animateShift(beforeTops));
-  };
-
-  const updateDropFromPoint = (pointer, clientY) => {
-    if (!pointer.slot) return;
-    const cards = visibleCards();
-    let target = null;
-    for (const card of cards) {
-      const rect = card.getBoundingClientRect();
-      if (clientY < rect.top + rect.height / 2) {
-        target = card;
-        break;
-      }
-    }
-    const placed = pointer.slot.parentNode === cardList;
-    if (placed) {
-      const next = pointer.slot.nextElementSibling;
-      if (target === next) return;
-      if (!target && !next) return;
-    }
-    placeSlotBefore(pointer, target);
-  };
-
-  const finishPointerDrag = (pointer) => {
-    const placed = pointer.slot && pointer.slot.parentNode === cardList;
-    let targetId = null;
-    if (placed) {
-      const next = pointer.slot.nextElementSibling;
-      if (next && next.classList.contains('task-card')) targetId = next.dataset.id;
-    }
-    const previousOrder = state.order.slice();
-    state.order = state.order.filter((id) => id !== pointer.id);
-    if (targetId) {
-      const index = state.order.indexOf(Number(targetId));
-      if (index >= 0) state.order.splice(index, 0, pointer.id);
-      else state.order.push(pointer.id);
-    } else if (placed) {
-      state.order.push(pointer.id);
-    } else {
-      state.order = previousOrder;
-    }
-    pointer.card.classList.remove('is-dragging');
-    if (pointer.ghost) pointer.ghost.remove();
-    if (pointer.slot) pointer.slot.remove();
+  const moveTask = async (task, direction) => {
+    if (state.busy || !board.board || !board.board.writable) return;
+    const list = todoTasks();
+    const index = list.findIndex((item) => item.id === task.id);
+    const target = list[index + direction];
+    if (index < 0 || !target) return;
+    const previousOrder = board.order.slice();
+    const order = orderedActive().map((item) => item.id);
+    const from = order.indexOf(task.id);
+    const to = order.indexOf(target.id);
+    [order[from], order[to]] = [order[to], order[from]];
+    board.setOrder(order);
+    state.ringIndex = index + direction;
     render();
-    if (state.order.join('|') !== previousOrder.join('|')) void persistOrder(previousOrder);
-  };
-
-  const onPointerMove = (event) => {
-    const pointer = state.pointer;
-    if (!pointer || event.pointerId !== pointer.pointerId) return;
-    if (!pointer.dragging) {
-      if (Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY) < 5) return;
-      startPointerDrag(pointer);
-    }
-    event.preventDefault();
-    if (pointer.ghost) {
-      pointer.ghost.style.left = `${event.clientX - pointer.offsetX}px`;
-      pointer.ghost.style.top = `${event.clientY - pointer.offsetY}px`;
-    }
-    updateDropFromPoint(pointer, event.clientY);
-    const rect = cardScroll.getBoundingClientRect();
-    if (event.clientY < rect.top + 28) cardScroll.scrollTop -= 12;
-    else if (event.clientY > rect.bottom - 28) cardScroll.scrollTop += 12;
-  };
-
-  const onPointerUp = (event) => {
-    const pointer = state.pointer;
-    if (!pointer || event.pointerId !== pointer.pointerId) return;
-    if (pointer.dragging) {
-      event.preventDefault();
-      finishPointerDrag(pointer);
-      setTimeout(() => { state.suppressClick = false; }, 80);
-    }
-    try { pointer.card.releasePointerCapture(pointer.pointerId); } catch (_) { /* 兼容 */ }
-    state.pointer = null;
-  };
-
-  const onPointerCancel = (event) => {
-    const pointer = state.pointer;
-    if (!pointer || event.pointerId !== pointer.pointerId) return;
-    pointer.card.classList.remove('is-dragging');
-    if (pointer.ghost) pointer.ghost.remove();
-    if (pointer.slot) pointer.slot.remove();
-    state.pointer = null;
-    state.suppressClick = false;
-    render();
+    await persistOrder(previousOrder);
   };
 
   /* ── window ────────────────────────────────────────── */
@@ -1027,19 +1067,6 @@
   };
 
   /* ── events ────────────────────────────────────────── */
-
-  document.querySelectorAll('#filters .filter').forEach((button) => {
-    button.addEventListener('click', () => {
-      if (state.busy) return;
-      state.filter = button.dataset.filter;
-      state.composer = null;
-      state.view = 'list';
-      state.selectedId = null;
-      state.confirmDeleteId = null;
-      render();
-      cardScroll.scrollTop = 0;
-    });
-  });
 
   $('composer-date').addEventListener('input', () => {
     state.composerDate = $('composer-date').value || '';
@@ -1070,28 +1097,33 @@
 
   $('panel-add').addEventListener('click', () => openComposer('create'));
   $('panel-close').addEventListener('click', closeWindow);
-  document.querySelectorAll('.dock-item').forEach((item) => {
-    const reset = () => item.classList.remove('tip-dismissed');
-    item.addEventListener('pointerleave', reset);
-    item.addEventListener('focusout', reset);
-  });
   $('empty-add').addEventListener('click', () => openComposer('create'));
-  $('retry').addEventListener('click', () => { void load(true); });
+  $('retry').addEventListener('click', () => { void board.load(true); });
 
   panel.addEventListener('contextmenu', (event) => {
     if (event.target.closest('input, textarea')) return;
     event.preventDefault();
     event.stopPropagation();
-    const card = event.target.closest('.task-card');
-    if (card) {
-      const task = taskById(Number(card.dataset.id));
-      if (task) openCardMenu(task, event.clientX, event.clientY);
+    const jelly = event.target.closest('.jelly');
+    if (jelly) {
+      const task = taskById(Number(jelly.dataset.taskId));
+      if (task) openJellyMenu(task, event.clientX, event.clientY);
     } else {
       openPanelMenu(event.clientX, event.clientY);
     }
   });
 
+  let lastWheelAt = 0;
   panel.addEventListener('wheel', (event) => {
+    if (!jellySea.hidden && state.view === 'list' && !state.composer) {
+      event.preventDefault();
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      const now = performance.now();
+      if (Math.abs(delta) < 4 || now - lastWheelAt < 320) return;
+      lastWheelAt = now;
+      rotateRing(delta > 0 ? 1 : -1);
+      return;
+    }
     const target = state.view === 'detail' && !detailView.hidden ? detailView : cardScroll;
     if (target === cardScroll && event.target.closest('#card-scroll')) return;
     target.scrollBy({ top: event.deltaY, behavior: 'smooth' });
@@ -1105,6 +1137,8 @@
   document.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target.closest('button') : null;
     if (!target) return;
+    // 确认弹层内部不做连点去抖：勾选后紧接着点确认不该被吞掉。
+    if (confirmDialog.contains(target)) return;
     const now = performance.now();
     if (now - lastButtonClickAt < 300) {
       event.preventDefault();
@@ -1116,18 +1150,15 @@
   document.addEventListener('pointerdown', (event) => {
     if (state.menuOpen && !ctxMenu.contains(event.target)) closeMenu();
   }, true);
-  document.addEventListener('pointermove', onPointerMove);
-  document.addEventListener('pointerup', onPointerUp);
-  document.addEventListener('pointercancel', onPointerCancel);
+  document.addEventListener('pointermove', onRingPointerMove);
+  document.addEventListener('pointerup', onRingPointerUp);
+  document.addEventListener('pointercancel', onRingPointerCancel);
   window.addEventListener('focus', () => { void refreshIfIdle(); });
   document.addEventListener('visibilitychange', () => { void refreshIfIdle(); });
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
-    const tip = document.querySelector('.dock-item:not(.tip-dismissed):is(:hover, :has(:focus-visible))');
-    if (tip) { tip.classList.add('tip-dismissed'); return; }
     if (state.menuOpen) { closeMenu(); return; }
     if (state.composer) { closeComposer(); return; }
-    if (state.confirmDeleteId) { state.confirmDeleteId = null; render(); return; }
     if (state.view === 'detail') closeDetail();
   });
   document.addEventListener('contextmenu', (event) => {
@@ -1136,5 +1167,5 @@
     event.preventDefault();
   });
 
-  void load(false);
+  void board.load(false);
 })();

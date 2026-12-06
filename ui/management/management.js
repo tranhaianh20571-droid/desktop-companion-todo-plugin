@@ -1,3 +1,29 @@
+import {
+  isVineOnlySettingsChange,
+  shouldRestartCollector,
+  shouldNotifyVine,
+  VINE_SETTINGS_SYNC_KEY,
+  publishVineSettingsChanged,
+  publishAISettingsChanged,
+  shouldRefreshManagementSettings,
+} from '../vine/settings.js';
+import {
+  applyProviderPreset,
+  aiSettingsChanged,
+  keyBindingState,
+  readAISettings,
+  validateAISettings,
+} from './ai-settings.js';
+import { actionPayload } from '../task-actions.js';
+import {
+  needsConfirm,
+  batchConfirmPlan,
+  confirmedRequests,
+  runConfirmedAction,
+  actionErrorText,
+} from '../confirm-flow.js';
+import { createConfirmDialog } from '../confirm-dialog.js';
+
 (() => {
   'use strict';
 
@@ -8,6 +34,7 @@
   const appState = {
     board: null,
     settings: null,
+    settingsGeneration: 0,
     health: null,
     qqStatus: null,
     groupCatalog: null,
@@ -21,7 +48,10 @@
     filter: 'all',
     search: '',
     busy: false,
+    aiBusy: false,
+    aiBaseline: null,
     pendingPrefs: {},
+    pendingConfirm: null,
     lastFocus: null,
     toastTimer: 0,
     closeTimer: 0,
@@ -143,6 +173,23 @@
     $('refresh').classList.toggle('is-spinning', spinning);
     $('refresh').disabled = spinning;
   };
+
+  /* ── 分级确认 ───────────────────────────────────────── */
+
+  /* 完成与删除必须先过分级确认弹层：普通任务勾选，重要任务输入精确短语。 */
+  const confirmDialog = createConfirmDialog({
+    dialog: $('confirm'),
+    scrim: $('confirm-scrim'),
+    prefix: 'confirm',
+    icon: (name) => icon(name),
+    isBusy: () => appState.busy,
+    onSubmit: ({ input }) => { void runConfirmedTaskAction(input); },
+    onCancel: () => { appState.pendingConfirm = null; },
+  });
+
+  const boardTasks = () => allTasks(appState.board);
+  const taskById = (id) => boardTasks().find((task) => String(task.id) === String(id)) || null;
+  const importantChip = () => node('span', 'chip chip--important', '重要');
 
   /* ── 概览 ───────────────────────────────────────────── */
 
@@ -304,6 +351,7 @@
     main.append(node('span', 'task-row__title', String(task.title || '未命名待办')));
     const meta = node('span', 'task-row__meta');
     meta.append(sourceChip(task));
+    if (task.important) meta.append(importantChip());
     if (task.groups && task.groups.length) meta.append(node('span', '', `· ${task.groups[0]}`));
     main.append(meta);
     row.append(main);
@@ -593,7 +641,7 @@
 
   const prefValues = () => {
     const values = {};
-    document.querySelectorAll('#view-prefs .switch').forEach((input) => { values[input.dataset.key] = input.checked; });
+    document.querySelectorAll('#view-prefs .switch:not([data-ai-setting])').forEach((input) => { values[input.dataset.key] = input.checked; });
     values.deadline_morning = $('pref-morning').value.trim();
     values.quiet_hours = $('pref-quiet').value.trim();
     document.querySelectorAll('#view-prefs [data-group-key]').forEach((area) => {
@@ -634,6 +682,202 @@
     $('pref-save').disabled = count === 0 || appState.busy;
   };
 
+  const aiFormValues = () => ({
+    ai_enabled: $('ai-enabled').checked,
+    ai_provider: $('ai-provider').value,
+    ai_model: $('ai-model').value.trim(),
+    ai_endpoint: $('ai-endpoint').value.trim(),
+    ai_timeout: Number($('ai-timeout').value),
+  });
+
+  const setAIFormValues = (values) => {
+    $('ai-enabled').checked = !!values.ai_enabled;
+    $('ai-provider').value = values.ai_provider;
+    $('ai-model').value = values.ai_model;
+    $('ai-endpoint').value = values.ai_endpoint;
+    $('ai-timeout').value = String(values.ai_timeout);
+  };
+
+  const setAIMessage = (text, kind = '') => {
+    const box = $('ai-message');
+    box.textContent = text || '';
+    box.classList.toggle('is-ok', kind === 'ok');
+    box.classList.toggle('is-bad', kind === 'bad');
+  };
+
+  const updateAIProviderHint = () => {
+    const ai = (appState.settings && appState.settings.ai) || {};
+    const providers = Array.isArray(ai.providers) ? ai.providers : [];
+    const provider = providers.find((item) => String(item.id) === $('ai-provider').value);
+    $('ai-provider-hint').textContent = provider && provider.hint ? provider.hint : '';
+  };
+
+  const updateAIKeyState = () => {
+    const ai = (appState.settings && appState.settings.ai) || {};
+    const endpoint = $('ai-endpoint').value.trim();
+    const binding = keyBindingState(ai, endpoint);
+    $('ai-key-state').textContent = binding.label;
+    $('ai-key-state').title = ai.hasKey && ai.keyEndpoint
+      ? `密钥绑定端点：${ai.keyEndpoint}`
+      : '';
+    if (binding.status === 'unbound' || binding.status === 'mismatch') {
+      setAIMessage('已保存的 API Key 未绑定当前端点，不会发送到该端点；请重新填写 API Key。', 'bad');
+    }
+  };
+
+  const updateAIDirty = () => {
+    const dirty = !!appState.aiBaseline && aiSettingsChanged(appState.aiBaseline, aiFormValues());
+    $('ai-save').disabled = !dirty || appState.aiBusy || appState.busy;
+  };
+
+  const renderAISettings = () => {
+    const settings = appState.settings || {};
+    const ai = settings.ai || {};
+    const preserve = !!appState.aiBaseline && aiSettingsChanged(appState.aiBaseline, aiFormValues());
+    const values = preserve ? aiFormValues() : readAISettings(settings);
+    const providers = Array.isArray(ai.providers) ? ai.providers : [];
+    const select = $('ai-provider');
+    select.textContent = '';
+    providers.filter((item) => item.id !== 'off').forEach((provider) => {
+      const option = document.createElement('option');
+      option.value = String(provider.id);
+      option.textContent = String(provider.name || provider.id);
+      select.append(option);
+    });
+    if (!providers.length) {
+      const option = document.createElement('option');
+      option.value = values.ai_provider;
+      option.textContent = values.ai_provider;
+      select.append(option);
+    }
+    setAIFormValues(values);
+    appState.aiBaseline = readAISettings(settings);
+    $('ai-state-pill').textContent = values.ai_enabled ? '已开启' : '已关闭';
+    $('ai-state-pill').className = values.ai_enabled ? 'state-pill state-pill--open' : 'state-pill';
+    updateAIKeyState();
+    $('ai-privacy').textContent = ai.privacy || '开启后，待办内容会发送到你配置的 LLM 端点；API Key 只保存在本机。';
+    $('ai-migrate').hidden = !(ai.legacyKeyAvailable && !ai.hasKey);
+    if (ai.platform === 'unsupported') {
+      setAIMessage('当前平台不支持 DPAPI，不能保存云 API Key；仍可测试无需密钥的本机端点。', 'bad');
+    } else if (ai.storageError) {
+      setAIMessage(ai.storageError, 'bad');
+    }
+    updateAIProviderHint();
+    updateAIDirty();
+  };
+
+  const setAIBusy = (busy) => {
+    appState.aiBusy = busy;
+    ['ai-save', 'ai-save-key', 'ai-test', 'ai-migrate'].forEach((id) => { $(id).disabled = busy; });
+    ['ai-enabled', 'ai-provider', 'ai-model', 'ai-endpoint', 'ai-timeout', 'ai-api-key'].forEach((id) => { $(id).disabled = busy; });
+    updateAIDirty();
+  };
+
+  const saveAISettings = async () => {
+    if (appState.aiBusy || appState.busy) return;
+    const validation = validateAISettings(
+      aiFormValues(),
+      (appState.settings && appState.settings.ai && appState.settings.ai.providers) || [],
+    );
+    if (!validation.ok) {
+      setAIMessage(Object.values(validation.errors)[0] || 'AI 设置填写不正确', 'bad');
+      return;
+    }
+    setAIBusy(true);
+    setAIMessage('正在保存 AI 设置…');
+    try {
+      const result = await call('ai.save', validation.values);
+      appState.settings = result;
+      appState.aiBaseline = readAISettings(result);
+      try { publishAISettingsChanged(window.localStorage, result); } catch (_) { /* 同步失败不影响已保存设置 */ }
+      renderAISettings();
+      setAIMessage('AI 设置已保存；不会重启采集器。', 'ok');
+    } catch (error) {
+      setAIMessage(`保存失败：${error instanceof Error ? error.message : error}`, 'bad');
+    } finally {
+      setAIBusy(false);
+    }
+  };
+
+  const saveAIKey = async () => {
+    if (appState.aiBusy || appState.busy) return;
+    const apiKey = $('ai-api-key').value.trim();
+    if (!apiKey) {
+      setAIMessage('请先填写 API Key；留空不会清除已保存密钥。', 'bad');
+      return;
+    }
+    setAIBusy(true);
+    setAIMessage('正在加密保存 API Key…');
+    try {
+      const values = aiFormValues();
+      const result = await call('ai.key', {
+        apiKey,
+        provider: values.ai_provider,
+        endpoint: values.ai_endpoint,
+      });
+      appState.settings = result;
+      $('ai-api-key').value = '';
+      appState.aiBaseline = readAISettings(result);
+      renderAISettings();
+      setAIMessage('API Key 已加密保存，页面只保留尾号。', 'ok');
+    } catch (error) {
+      setAIMessage(`密钥保存失败：${error instanceof Error ? error.message : error}`, 'bad');
+    } finally {
+      setAIBusy(false);
+    }
+  };
+
+  const testAIConnection = async () => {
+    if (appState.aiBusy || appState.busy) return;
+    const validation = validateAISettings(
+      aiFormValues(),
+      (appState.settings && appState.settings.ai && appState.settings.ai.providers) || [],
+    );
+    if (!validation.ok) {
+      setAIMessage(Object.values(validation.errors)[0] || 'AI 设置填写不正确', 'bad');
+      return;
+    }
+    const payload = { ...validation.values };
+    const apiKey = $('ai-api-key').value.trim();
+    if (apiKey) payload.apiKey = apiKey;
+    setAIBusy(true);
+    setAIMessage('正在测试连接；只发送固定测试短句，不发送待办内容…');
+    try {
+      const result = await call('ai.test', payload);
+      if (result && result.ok) {
+        const reply = result.reply ? ` · ${result.reply}` : '';
+        setAIMessage(`连接成功 · ${result.model || ''} · ${result.seconds ?? 0} 秒${reply}`, 'ok');
+      } else {
+        setAIMessage(`连接失败：${(result && result.error) || '未知错误'}`, 'bad');
+      }
+    } catch (error) {
+      setAIMessage(`连接失败：${error instanceof Error ? error.message : error}`, 'bad');
+    } finally {
+      setAIBusy(false);
+    }
+  };
+
+  const migrateAIKey = async () => {
+    if (appState.aiBusy || appState.busy) return;
+    setAIBusy(true);
+    setAIMessage('正在检查旧 Key；仅在插件密钥库为空时复制…');
+    try {
+      const result = await call('ai.migrate');
+      appState.settings = result;
+      appState.aiBaseline = readAISettings(result);
+      renderAISettings();
+      const migration = result.migration || {};
+      if (migration.migrated) setAIMessage('旧 Key 已复制到插件密钥库；旧 .env 未修改。', 'ok');
+      else if (migration.reason === 'already_configured') setAIMessage('插件密钥库已有 Key，未覆盖现有配置。', 'ok');
+      else if (migration.reason === 'no_legacy_key') setAIMessage('旧 .env 中没有可迁移的 LLM Key。');
+      else setAIMessage(`迁移失败：${migration.error || '未知错误'}`, 'bad');
+    } catch (error) {
+      setAIMessage(`迁移失败：${error instanceof Error ? error.message : error}`, 'bad');
+    } finally {
+      setAIBusy(false);
+    }
+  };
+
   const renderPrefs = () => {
     const settings = appState.settings || {};
     const sources = $('pref-sources');
@@ -643,6 +887,12 @@
       prefRow('wechat_enabled', '微信采集', '扫描本机微信数据库中的白名单群', settings.wechat_enabled),
       prefRow('qq_enabled', 'QQ 采集', '读取 QQ 订阅群的 OneBot 通知', settings.qq_enabled),
       prefRow('chaoxing_enabled', '学习通采集', '读取学习通课程与作业通知', settings.chaoxing_enabled),
+    );
+    const vine = $('pref-vine');
+    vine.textContent = '';
+    vine.append(
+      prefRow('vine_entry_visible', '显示藤蔓入口', '关闭后可从灯笼鱼菜单、右上角热区或这里重新打开', settings.vine_entry_visible),
+      prefRow('vine_peek_on_overdue', '收起时，新逾期让藤尖探头提醒', '默认关闭；藤尖探头约 2.6 秒后缩回', settings.vine_peek_on_overdue),
     );
     const reminders = $('pref-reminders');
     reminders.textContent = '';
@@ -686,6 +936,7 @@
       field.append(advanced);
       whitelist.append(field);
     });
+    renderAISettings();
     updateDirty();
   };
 
@@ -697,7 +948,9 @@
       toast('回填天数需要是 1 到 30 的整数', true);
       return;
     }
-    payload.catchup_hours = catchupDays * 24;
+    if (Number(appState.settings?.catchup_hours || 24) !== catchupDays * 24) {
+      payload.catchup_hours = catchupDays * 24;
+    }
     if (!/^\d{2}:\d{2}$/.test(payload.deadline_morning || '07:30')) {
       toast('提醒时间需要 HH:MM 格式', true);
       return;
@@ -707,23 +960,37 @@
       return;
     }
     appState.busy = true;
+    appState.settingsGeneration += 1;
     $('pref-save').disabled = true;
     try {
       const result = await call('settings.save', payload);
       appState.settings = result;
-      let restarted = null;
       try {
-        restarted = await call('collector.restart');
-        if (restarted && restarted.collector) {
-          appState.health = { ...(appState.health || {}), collector: restarted.collector };
+        publishVineSettingsChanged(window.localStorage, result);
+      } catch (_) { /* 存储事件不可用时仍通过 window.open 同步藤蔓。 */ }
+      if (!shouldRestartCollector(payload)) {
+        toast(isVineOnlySettingsChange(payload) ? '藤蔓设置已保存' : '偏好已保存');
+      } else {
+        try {
+          const restarted = await call('collector.restart');
+          if (restarted && restarted.collector) {
+            appState.health = { ...(appState.health || {}), collector: restarted.collector };
+          }
+          if (restarted && restarted.ok === false) {
+            toast(`偏好已保存；采集未启动：${restarted.collector?.reason || restarted.error || '未知原因'}`, true);
+          } else {
+            toast('偏好已保存，采集已重启');
+          }
+        } catch (error) {
+          toast(`偏好已保存，但重启采集失败：${error instanceof Error ? error.message : error}`, true);
         }
-        if (restarted && restarted.ok === false) {
-          toast(`偏好已保存；采集未启动：${restarted.collector?.reason || restarted.error || '未知原因'}`, true);
-        } else {
-          toast('偏好已保存，采集已重启');
+      }
+      if (shouldNotifyVine(payload)) {
+        try {
+          await invoke('plugin_rpc', { token, method: 'window.open', params: { windowId: 'vine' } });
+        } catch (error) {
+          toast(`设置已保存，但藤蔓窗口未能同步：${error instanceof Error ? error.message : error}`, true);
         }
-      } catch (error) {
-        toast(`偏好已保存，但重启采集失败：${error instanceof Error ? error.message : error}`, true);
       }
       renderPrefs();
       renderSources();
@@ -1011,6 +1278,11 @@
       const title = node('h2', 'modal__title', String(task.title || '未命名待办'));
       title.id = 'modal-title';
       body.append(title, node('p', 'modal__source', sourceMeta(task).full));
+      if (task.important) {
+        const flags = node('p', 'modal__flags');
+        flags.append(importantChip());
+        body.append(flags);
+      }
       const block = node('section', 'modal__block');
       block.append(node('h4', '', '要做的事'));
       block.append(node('p', '', task.action ? String(task.action) : '没有额外说明，按标题处理就好。'));
@@ -1019,6 +1291,7 @@
         ['截止', task.deadline || '没有截止时间'],
         ['状态', `${STATUS_LABEL[task.status] || '进行中'}${task.overdue && task.status !== 'done' ? ' · 已逾期' : ''}`],
       ];
+      if (task.important) rows.push(['重要', '已标记为重要，完成前需要输入确认短语']);
       if (task.status === 'candidate' && typeof task.confidence === 'number') rows.push(['置信度', `${Math.round(task.confidence * 100)}%`]);
       if (Array.isArray(task.groups) && task.groups.length) rows.push(['分组', task.groups.join(' · ')]);
       if (Number(task.media) > 0) rows.push(['图片', `${Number(task.media)} 张`]);
@@ -1033,7 +1306,7 @@
         button.type = 'button';
         button.disabled = appState.busy;
         button.addEventListener('click', async () => {
-          const ok = await taskAction(task, action, label);
+          const ok = await taskAction(task, action, label, { fromModal: true });
           if (ok) closeModal();
         });
         actions.append(button);
@@ -1102,14 +1375,67 @@
     });
   };
 
-  const taskAction = async (task, action, label) => {
+  /** 打开分级确认：只按当前这一条判定，重要任务要求精确短语，否则勾选即可。 */
+  const openTaskConfirm = (task, action, label, fromModal = false) => {
     if (appState.busy || !appState.board || !appState.board.writable) return false;
+    const current = taskById(task.id) || task;
+    const { plan } = batchConfirmPlan({ task: current, action, batch: [current] });
+    const opened = confirmDialog.open(plan);
+    appState.pendingConfirm = opened ? { taskId: current.id, action, label, fromModal } : null;
+    return opened;
+  };
+
+  /** 弹层里点了确认：提交瞬间再按最新看板预检一次，不通过就一个请求都不发。 */
+  const runConfirmedTaskAction = async (input) => {
+    const pending = appState.pendingConfirm;
+    appState.pendingConfirm = null;
+    if (!pending) return;
+    const task = taskById(pending.taskId);
+    if (!task) return;
+    const ok = await taskAction(task, pending.action, pending.label, { input, fromModal: pending.fromModal });
+    if (ok && pending.fromModal) closeModal();
+  };
+
+  const taskAction = async (task, action, label, { input = null, fromModal = false } = {}) => {
+    if (appState.busy || !appState.board || !appState.board.writable) return false;
+    const current = taskById(task.id) || task;
+    const confirmed = needsConfirm(action);
+    // 完成与删除没有确认输入就不执行：列表与详情入口都只能先弹确认弹层。
+    // 管理页保持单条语义：只预检当前这一条，不把重复消息拉进来。
+    const prepared = confirmed
+      ? confirmedRequests({ task: current, action, input: input || {}, batch: [current] })
+      : null;
+    if (confirmed && (!prepared.ready || !prepared.requests.length)) {
+      openTaskConfirm(current, action, label, fromModal);
+      return false;
+    }
     appState.busy = true;
     setTaskButtonsBusy(true);
+    confirmDialog.sync();
     toast(`${label}…`);
     try {
-      const result = await call('tasks.action', { id: task.id, action });
-      if (result && result.ok === false) throw new Error(result.error || '操作未完成');
+      let result = null;
+      if (confirmed) {
+        const outcome = await runConfirmedAction({
+          call,
+          task: current,
+          action,
+          input,
+          batch: [current],
+        });
+        if (!outcome.sent) {
+          // 提交瞬间这条任务变成了重要：重新确认，不发任何请求。
+          appState.busy = false;
+          setTaskButtonsBusy(false);
+          toast('需要重新确认', true);
+          openTaskConfirm(current, action, label, fromModal);
+          return false;
+        }
+        result = outcome.result;
+      } else {
+        result = await call('tasks.action', actionPayload(current.id, action));
+      }
+      if (result && result.ok === false) throw result;
       if (result && result.board) appState.board = result.board;
       else appState.board = await call('tasks.list');
       renderOverview();
@@ -1118,7 +1444,7 @@
       toast(`已${label}`);
       return true;
     } catch (error) {
-      toast(`${label}失败：${error instanceof Error ? error.message : error}`, true);
+      toast(`${label}失败：${actionErrorText(error, { action })}`, true);
       try {
         appState.board = await call('tasks.list');
         renderOverview();
@@ -1128,6 +1454,7 @@
     } finally {
       appState.busy = false;
       setTaskButtonsBusy(false);
+      confirmDialog.sync();
     }
   };
 
@@ -1208,6 +1535,7 @@
     setSpinning(true);
     setStatus('warn', force ? '刷新中…' : '读取中…');
     setError('');
+    const settingsGeneration = ++appState.settingsGeneration;
     try {
       if (force) {
         try { await call('snapshot.refresh'); } catch (_) { /* 仍读旧快照 */ }
@@ -1219,7 +1547,9 @@
         call('login.qq.status').catch(() => null),
       ]);
       appState.board = board;
-      appState.settings = settings || appState.settings;
+      if (settingsGeneration === appState.settingsGeneration) {
+        appState.settings = settings || appState.settings;
+      }
       appState.health = health || appState.health;
       appState.qqStatus = qqStatus || appState.qqStatus;
       renderAll();
@@ -1232,6 +1562,26 @@
       }
     } finally {
       setSpinning(false);
+    }
+  };
+
+  const refreshSettingsIfIdle = async () => {
+    if (!shouldRefreshManagementSettings({
+      busy: appState.busy,
+      pendingCount: Object.keys(appState.pendingPrefs).length,
+    })) return;
+    const generation = ++appState.settingsGeneration;
+    try {
+      const settings = await call('settings.get');
+      if (!settings || generation !== appState.settingsGeneration) return;
+      if (!shouldRefreshManagementSettings({
+        busy: appState.busy,
+        pendingCount: Object.keys(appState.pendingPrefs).length,
+      })) return;
+      appState.settings = settings;
+      if (appState.view === 'prefs') renderPrefs();
+    } catch (_) {
+      /* 聚焦同步失败时保留当前值，下次聚焦或手动刷新再试。 */
     }
   };
 
@@ -1517,6 +1867,8 @@
   document.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target.closest('button') : null;
     if (!target) return;
+    // 确认弹层内部不做连点去抖：勾选后紧接着点确认不该被吞掉。
+    if (confirmDialog.contains(target)) return;
     const now = performance.now();
     if (now - lastButtonClickAt < 300) {
       event.preventDefault();
@@ -1670,6 +2022,25 @@
     }
   });
   $('pref-save').addEventListener('click', () => { void savePrefs(); });
+  $('ai-provider').addEventListener('change', () => {
+    const providers = (appState.settings && appState.settings.ai && appState.settings.ai.providers) || [];
+    setAIFormValues(applyProviderPreset(aiFormValues(), $('ai-provider').value, providers));
+    updateAIProviderHint();
+    updateAIKeyState();
+    updateAIDirty();
+  });
+  ['ai-enabled', 'ai-model', 'ai-endpoint', 'ai-timeout'].forEach((id) => {
+    $(id).addEventListener('input', () => {
+      $('ai-state-pill').textContent = $('ai-enabled').checked ? '已开启' : '已关闭';
+      $('ai-state-pill').className = $('ai-enabled').checked ? 'state-pill state-pill--open' : 'state-pill';
+      if (id === 'ai-endpoint') updateAIKeyState();
+      updateAIDirty();
+    });
+  });
+  $('ai-save').addEventListener('click', () => { void saveAISettings(); });
+  $('ai-save-key').addEventListener('click', () => { void saveAIKey(); });
+  $('ai-test').addEventListener('click', () => { void testAIConnection(); });
+  $('ai-migrate').addEventListener('click', () => { void migrateAIKey(); });
   $('pref-morning').addEventListener('input', updateDirty);
   $('pref-catchup-days').addEventListener('input', updateDirty);
   $('pref-quiet').addEventListener('input', updateDirty);
@@ -1685,6 +2056,13 @@
     const target = event.target;
     if (target && target.closest && target.closest('input, textarea')) return;
     event.preventDefault();
+  });
+  window.addEventListener('storage', (event) => {
+    if (event.key === VINE_SETTINGS_SYNC_KEY) void refreshSettingsIfIdle();
+  });
+  window.addEventListener('focus', () => { void refreshSettingsIfIdle(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void refreshSettingsIfIdle();
   });
 
   const initialView = (() => {

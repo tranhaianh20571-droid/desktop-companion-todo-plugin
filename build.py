@@ -34,6 +34,7 @@ VENDOR = RUNTIME / "_vendor"
 DIST = ROOT / "dist"
 REQUIREMENTS = ROOT / "requirements.txt"
 
+PACKAGE_DIRS = ("bin", "ui", "runtime")
 SKIP_DIRS = {"__pycache__", ".pytest_cache", ".git", "dist", "node_modules"}
 SKIP_SUFFIXES = {".pyc", ".pyo"}
 # Files that ship inside the package even though they are not program code.
@@ -71,18 +72,20 @@ def package_files() -> list[Path]:
     stay out of the package.
     """
     files: list[Path] = []
-    for path in ROOT.rglob("*"):
-        if not path.is_file():
-            continue
-        relative = path.relative_to(ROOT)
-        if any(part in SKIP_DIRS for part in relative.parts):
-            continue
-        if path.suffix in SKIP_SUFFIXES:
-            continue
-        if len(relative.parts) == 1 and relative.as_posix() not in SHIPPED_ROOT_FILES:
-            continue
-        files.append(relative)
-    return sorted(files)
+    for directory in PACKAGE_DIRS:
+        for path in (ROOT / directory).rglob("*"):
+            if not path.is_file():
+                continue
+            relative = path.relative_to(ROOT)
+            if any(part in SKIP_DIRS for part in relative.parts):
+                continue
+            if path.suffix in SKIP_SUFFIXES:
+                continue
+            files.append(relative)
+    files.extend(
+        Path(name) for name in SHIPPED_ROOT_FILES if (ROOT / name).is_file()
+    )
+    return sorted(files, key=lambda path: path.as_posix())
 
 
 def main() -> int:

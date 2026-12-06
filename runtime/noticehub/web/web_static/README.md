@@ -14,4 +14,4 @@
 | `manifest.webmanifest` | PWA 名称、图标和启动属性。 |
 | `icon.svg` | PWA 和网页图标。 |
 
-没有前端构建步骤，改外置脚本后刷新即可看到新文件；`page.html` 由运行中的 Python 进程导入时读入，改它要重载自己的开发实例。HTTPS 下 service worker 可能返回缓存壳，遇到旧内容先强制刷新。改 `page.html` 或脚本后跑 `.\.venv\Scripts\python.exe -X utf8 -m unittest tests.test_web_static_assets tests.test_ui_browser`，浏览器用例需 `NH_REQUIRE_BROWSER=1`。
+没有前端构建步骤，改外置脚本后刷新即可看到新文件；`page.html` 由运行中的 Python 进程读取，改它要重载 sidecar。HTTPS 下 service worker 可能返回缓存壳，遇到旧内容先强制刷新。本仓库未包含上游测试，修改后请通过插件管理页或 sidecar 接口做冒烟验证。
